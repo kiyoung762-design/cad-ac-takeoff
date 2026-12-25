@@ -2,7 +2,7 @@
    에어산출 PRO — 시스템에어컨 자재 산출 엔진
    레이어 / 색상 / 선종류 그룹핑 → 공종 분류 → 자재·노무·냉매 산출
    ===================================================================== */
-import { aciInfo, polySegmentLen, polyBends, lineLen, arcLen, ltStyle, ltKoName } from './dxf.js?v=3';
+import { aciInfo, polySegmentLen, polyBends, lineLen, arcLen, ltStyle, ltKoName } from './dxf.js?v=4';
 
 export const UNITS = { mm: { label: 'mm', m: 0.001 }, cm: { label: 'cm', m: 0.01 }, m: { label: 'm', m: 1 }, inch: { label: 'inch', m: 0.0254 } };
 
@@ -19,6 +19,7 @@ export const DISC_MAP = Object.fromEntries(DISCIPLINES.map(d => [d.id, d]));
 
 export const BLOCK_TYPES = [
   { id: 'indoor_4way', label: '실내기 4WAY', icon: '❄' },
+  { id: 'indoor_2way', label: '실내기 2WAY', icon: '❄' },
   { id: 'indoor_1way', label: '실내기 1WAY', icon: '❄' },
   { id: 'indoor_round', label: '원형 카세트', icon: '⭕' },
   { id: 'indoor_duct', label: '덕트형', icon: '🌀' },
@@ -63,6 +64,7 @@ const it = (id, group, name, spec, unit, lossKey, mat, labor) => ({ id, group, n
 
 export const ITEMS = [
   eq('eq_indoor_4way', '실내기 4WAY 천장카세트', '4WAY 카세트', '대', 1450000, 250000, 'indoor_4way'),
+  eq('eq_indoor_2way', '실내기 2WAY 천장카세트', '2WAY 카세트', '대', 1200000, 220000, 'indoor_2way'),
   eq('eq_indoor_1way', '실내기 1WAY', '1WAY', '대', 950000, 200000, 'indoor_1way'),
   eq('eq_indoor_round', '실내기 원형 카세트', '원형 360°', '대', 1600000, 250000, 'indoor_round'),
   eq('eq_indoor_duct', '실내기 덕트형', '덕트형', '대', 1100000, 300000, 'indoor_duct'),
@@ -194,6 +196,7 @@ export function classifyBlock(name) {
   const N = String(name || '').toUpperCase().replace(/[\s_\-]+/g, '');
   const has = (...a) => a.some(k => N.includes(k.toUpperCase()));
   if (has('4WAY', '4방향', '사각', '4WAY카세트')) return 'indoor_4way';
+  if (has('2WAY', '2방향', '투웨이')) return 'indoor_2way';
   if (has('1WAY', '1방향', '원웨이')) return 'indoor_1way';
   if (has('원형', 'ROUND', 'CIRCULAR')) return 'indoor_round';
   if (has('덕트', 'DUCT')) return 'indoor_duct';
@@ -327,7 +330,7 @@ export function computeTakeoff(parsed, state) {
     }
     eqQty[item.id] = q;
   }
-  const indoorTotal = ['eq_indoor_4way', 'eq_indoor_1way', 'eq_indoor_round', 'eq_indoor_duct', 'eq_indoor_wall', 'eq_indoor_stand'].reduce((s, id) => s + (Number(eqQty[id]) || 0), 0);
+  const indoorTotal = ['eq_indoor_4way', 'eq_indoor_2way', 'eq_indoor_1way', 'eq_indoor_round', 'eq_indoor_duct', 'eq_indoor_wall', 'eq_indoor_stand'].reduce((s, id) => s + (Number(eqQty[id]) || 0), 0);
   const branchAuto = Math.max(0, indoorTotal - 1);
   if (eqQty.eq_branch === null) eqQty.eq_branch = branchAuto;
 

@@ -1,13 +1,13 @@
 /* =====================================================================
-   에어산출 PRO v3.0 — 종합 설계 워크플로우 엔진
+   에어산출 PRO v3.1 — 종합 설계 워크플로우 엔진
    · 배관 규정 자동 체크 (System Check) — 8개 항목 실시간 합격/주의/초과
    · 간편 냉방부하 계산기 (단위부하 · 층고 보정 · 실내기 자동 추천)
    · 편집 가능한 장비 스케줄 (Equipment Schedule)
    · 계통도 구간별 액관 관경 × 길이 자동 집계 (추가 냉매 정밀 계산 연동)
    모든 기준값은 일반 VRF 공학 기준 참고치이며 사용자가 직접 수정할 수 있습니다.
    ===================================================================== */
-import { KW_PER_HP, KW_PRESETS, INDOOR_TYPES, pipeDia, DESIGN_NOTICE } from './design.js?v=3';
-import { ITEM_MAP } from './takeoff.js?v=3';
+import { KW_PER_HP, KW_PRESETS, INDOOR_TYPES, pipeDia, DESIGN_NOTICE } from './design.js?v=4';
+import { ITEM_MAP } from './takeoff.js?v=4';
 
 export const V3_NOTICE = DESIGN_NOTICE;
 
@@ -249,6 +249,7 @@ export const LOAD_USES = [
   { id: 'clinic', label: '병원/진료실', wm2: 160, type: '4way' },
   { id: 'class', label: '교실/강의실', wm2: 150, type: '4way' },
   { id: 'room', label: '숙박/객실', wm2: 130, type: '1way' },
+  { id: 'hall', label: '강당/연회장', wm2: 190, type: '2way' },
   { id: 'custom', label: '기타 (직접 입력)', wm2: 150, type: '4way' }
 ];
 export const PYEONG_M2 = 3.3058;
@@ -268,6 +269,7 @@ export function recommendIndoorForLoad(kw, prefType) {
   let type = prefType || '4way';
   if (type === 'wall' && unitKw > 4.0) type = '1way';
   if (kw <= 2.3 && type === '4way' && prefType === 'home') type = 'wall';
+  if (!INDOOR_TYPES[type]) type = '4way';
   const t = INDOOR_TYPES[type] || INDOOR_TYPES['4way'];
   const preset = KW_PRESETS.find(x => Math.abs(x.kw - unitKw) < 1e-9);
   return { units, unitKw, totalKw: Math.round(units * unitKw * 10) / 10, type, typeLabel: t.label, pyeong: preset ? preset.pyeong : Math.round(unitKw / 0.62) };
@@ -279,7 +281,7 @@ export function computeRoomLoad(room) {
   const m2 = room.unit === 'pyeong' ? (Number(room.area) || 0) * PYEONG_M2 : (Number(room.area) || 0);
   const hf = heightFactor(room.height);
   const kw = Math.round(m2 * wm2 * hf) / 1000;
-  const rec = recommendIndoorForLoad(kw, use.type);
+  const rec = recommendIndoorForLoad(kw, room.type || use.type);
   return {
     id: room.id, name: room.name || '실', useLabel: use.label, use: use.id, wm2,
     area: Number(room.area) || 0, unit: room.unit === 'pyeong' ? 'pyeong' : 'm2',

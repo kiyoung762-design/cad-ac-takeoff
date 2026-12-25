@@ -1,22 +1,25 @@
 /* =====================================================================
-   에어산출 PRO v3.0 — 자동 배관 설계 엔진 (Auto-Design)
+   에어산출 PRO v3.1 — 자동 배관 설계 엔진 (Auto-Design) · 화이트 탑뷰 제품 심볼 · 현장 CAD 주기(육각 태그·관경 번호·기류)
    · 실내기·실외기 배치 → 직교(Manhattan) 트렁크-브랜치 배관 자동 라우팅
    · 냉매(액관/가스관) · 드레인 · 전원 · 통신 4공종 평행 오프셋 분리
    · 분기관(Y관) 자동 배치 · 구간별 동관 관경 자동 제안(일반 VRF 참고표)
    · 실외기 용량 추천 · 접속률(%) 계산
    · 설계 DXF 엔티티 생성 · 오버레이/PNG 렌더링
    ===================================================================== */
-import { aciInfo } from './dxf.js?v=3';
+import { aciInfo } from './dxf.js?v=4';
+import { drawProductTop, drawAirflow } from './symbols.js?v=4';
 
 /* ─────────────── 상수 ─────────────── */
+/* v3.1 — 2WAY 카세트 신규 추가 (화이트 탑뷰 제품 디자인) */
 export const INDOOR_TYPES = {
   '4way': { id: '4way', label: '4WAY 카세트', short: '4WAY', block: 'AC_4WAY', eqId: 'eq_indoor_4way', half: 520, size: [1040, 1040], icon: '⊞' },
+  '2way': { id: '2way', label: '2WAY 카세트', short: '2WAY', block: 'AC_2WAY', eqId: 'eq_indoor_2way', half: 280, size: [1200, 560], icon: '▤' },
   '1way': { id: '1way', label: '1WAY', short: '1WAY', block: 'AC_1WAY', eqId: 'eq_indoor_1way', half: 170, size: [920, 340], icon: '▭' },
-  'round': { id: 'round', label: '원형 카세트', short: '원형', block: 'AC_ROUND', eqId: 'eq_indoor_round', half: 440, size: [880, 880], icon: '◎' },
+  'round': { id: 'round', label: '원형(360) 카세트', short: '원형', block: 'AC_ROUND', eqId: 'eq_indoor_round', half: 440, size: [880, 880], icon: '◎' },
   'duct': { id: 'duct', label: '덕트형', short: '덕트', block: 'AC_DUCT', eqId: 'eq_indoor_duct', half: 320, size: [1200, 640], icon: '▥' },
   'wall': { id: 'wall', label: '벽걸이', short: '벽걸', block: 'AC_WALL', eqId: 'eq_indoor_wall', half: 160, size: [980, 320], icon: '▬' }
 };
-export const INDOOR_TYPE_LIST = ['4way', '1way', 'round', 'duct', 'wall'].map(k => INDOOR_TYPES[k]);
+export const INDOOR_TYPE_LIST = ['4way', '2way', '1way', 'round', 'duct', 'wall'].map(k => INDOOR_TYPES[k]);
 
 export const KW_PRESETS = [
   { kw: 2.3, pyeong: 6 }, { kw: 3.2, pyeong: 8 }, { kw: 4.0, pyeong: 10 }, { kw: 5.2, pyeong: 13 },
@@ -34,6 +37,19 @@ export const DIA_TABLE = [
   { max: Infinity, liq: 15.88, gas: 28.58 }
 ];
 export const DESIGN_NOTICE = '일반 VRF 공학 기준 1차 설계 참고용 — 최종 시공·발주 전 제조사 공식 설계 프로그램으로 반드시 검산하세요.';
+
+/* v3.1 — 현장 CAD 관경 번호 태그 (1~6) : DIA_TABLE 순서와 1:1 매칭
+   1=6.35/12.7 · 2=9.52/15.88 · 3=9.52/19.05 · 4=12.7/22.2 · 5=12.7/28.58 · 6=15.88/28.58 */
+export const PIPE_TAGS = DIA_TABLE.map((r, i) => ({ no: i + 1, liq: r.liq, gas: r.gas }));
+export function pipeTagNo(liq, gas) {
+  const i = DIA_TABLE.findIndex(r => Math.abs(r.liq - liq) < 1e-6 && Math.abs(r.gas - gas) < 1e-6);
+  return i >= 0 ? i + 1 : 1;
+}
+export function pipeTagOf(dia) { return pipeTagNo(dia.liq, dia.gas); }
+export const PIPE_LABEL_MODES = [
+  { id: 'cad', label: '현장 번호 태그 (CAD)' },
+  { id: 'direct', label: '관경 직접 표기 (Φ)' }
+];
 
 /* 4공종 평행 오프셋 (트렁크 수직방향 v 기준, mm) — 냉매는 트렁크 중심(0) */
 export const DISC_OFF = {
@@ -56,8 +72,8 @@ export const DESIGN_LAYERS = {
 
 /* 빈 오피스 건축도면 실명 → 예시 배치 규칙 (라벨 좌표 기준 상대 위치 mm) */
 const ROOM_SPECS = [
-  { key: '대회의실', match: /대회의실/, units: [[-2300, 2500, '4way', 7.2], [2300, 2500, '4way', 7.2]] },
-  { key: '임원실', match: /임원실/, units: [[-1500, 2500, '4way', 5.2]] },
+  { key: '대회의실', match: /대회의실/, units: [[-2300, 2500, '4way', 7.2], [2300, 2500, '2way', 7.2]] },
+  { key: '임원실', match: /임원실/, units: [[-1500, 2500, 'round', 5.2]] },
   { key: '회의실', match: /회의실/, units: [[-1500, 2500, '4way', 7.2]] },
   { key: '오픈오피스', match: /오픈\s*오피스/, units: [[-5000, 2900, '4way', 5.2], [1000, 2900, '4way', 5.2], [7000, 2900, '4way', 5.2]] },
   { key: '탕비실', match: /탕비실/, units: [[0, 4400, '1way', 2.3]] },
@@ -316,6 +332,18 @@ export function designBlocks() {
     }
     mk('AC_4WAY', e);
   }
+  // 2WAY 카세트 (v3.1 신규) — 직사각 패널 + 상·하 2면 토출 + 중앙 와이드 슬릿 흡입 그릴
+  {
+    const e = [bPoly([[-600, -280], [600, -280], [600, 280], [-600, 280]]), bPoly([[-540, -225], [540, -225], [540, 225], [-540, 225]])];
+    // 상·하 토출 블레이드
+    e.push(bPoly([[-480, -200], [480, -200], [480, -130], [-480, -130]]));
+    e.push(bPoly([[-480, 130], [480, 130], [480, 200], [-480, 200]]));
+    // 중앙 흡입 그릴 (가로 슬릿 + 3분할)
+    e.push(bPoly([[-500, -82], [500, -82], [500, 82], [-500, 82]]));
+    for (const yy of [-48, -16, 16, 48]) e.push(bLine(-490, yy, 490, yy));
+    for (const xx of [-166, 166]) e.push(bLine(xx, -82, xx, 82));
+    mk('AC_2WAY', e);
+  }
   // 1WAY — 직사각 1토출
   {
     const e = [bPoly([[-460, -170], [460, -170], [460, 170], [-460, 170]]), bLine(-380, -60, 380, -60), bLine(-380, 60, 380, 60), bCircle(-330, 0, 44), bCircle(330, 0, 44)];
@@ -336,8 +364,17 @@ export function designBlocks() {
       bLine(-900, -580, -620, -580), bLine(620, -580, 900, -580), bLine(-900, 580, -620, 580), bLine(620, 580, 900, 580)];
     mk('AC_ODU', e);
   }
-  // Y관 — 다이아몬드 심볼
-  { mk('AC_YBRANCH', [bPoly([[0, 190], [190, 0], [0, -190], [-190, 0]]), bCircle(0, 0, 70)]); }
+  // Y관 (분기관) — v3.1: 실제 Y자/갈래 분기관(Branch Joint) CAD 심볼 (본관 → 가지관 갈래 형상)
+  {
+    const e = [
+      bPoly([[-70, -190], [150, -70], [150, 70], [-70, 190]]),   // 갈래 외곽 (가지는 +X 방향)
+      bPoly([[-70, -190], [-70, 190]], false),                    // 본관 축
+      bLine(-70, -190, 150, -70), bLine(-70, 190, 150, 70),      // Y자 갈래선
+      bLine(40, -40, 150, -70), bLine(40, 40, 150, 70),
+      bCircle(0, 0, 62), bCircle(0, 0, 26)
+    ];
+    mk('AC_YBRANCH', e);
+  }
   // 유선 리모컨
   { mk('AC_REMOTE', [bPoly([[-110, -70], [110, -70], [110, 70], [-110, 70]]), bLine(-70, 24, 70, 24), bLine(-70, -4, 70, -4), bCircle(62, -42, 14)]); }
   return blocks;
@@ -483,100 +520,250 @@ function strokePts(ctx, tf, pts, color, width, dash) {
   ctx.stroke(); ctx.restore();
 }
 
-/* 장비 심볼 — 실제 CAD 심볼 느낌 (world 좌표 기반, 화면 픽셀 최소 크기 보장) */
-function drawIduSymbol(ctx, tf, it, idx, opt = {}) {
+/* ═══════════════ v3.1 — 화이트 탑뷰 제품 심볼 · 현장 CAD 주기 (태그/번호/기류) ═══════════════ */
+const FONT_STACK = "-apple-system, 'Malgun Gothic', system-ui, sans-serif";
+
+function iduBoxPx(tf, it, opt) {
   const t = INDOOR_TYPES[it.type] || INDOOR_TYPES['4way'];
-  const S = tf.scale, cx = tf.sx(it.x), cy = tf.sy(it.y);
-  // 최소 표시 크기 (축소 시에도 판독 가능)
-  const minPx = opt.minPx || 22;
+  const S = tf.scale, minPx = opt.minPx || 22;
   const k = Math.max(1, minPx / Math.max(1, t.size[1] * S));
-  const w = t.size[0] * S * k, h = t.size[1] * S * k;
-  const fill = 'rgba(11,34,62,0.94)', stroke = opt.sel ? '#FDE68A' : '#38BDF8';
-  ctx.save();
-  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  if (opt.sel) { ctx.shadowColor = 'rgba(253,230,138,0.85)'; ctx.shadowBlur = 14; }
-  const lw = Math.max(1.3, Math.min(2.6, w * 0.05));
-  if (it.type === 'round') {
-    const r = Math.min(w, h) / 2;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = lw; ctx.strokeStyle = stroke; ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx, cy, r * 0.68, 0, Math.PI * 2); ctx.lineWidth = lw * 0.7; ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx, cy, r * 0.28, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath();
-    for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) { ctx.moveTo(cx + Math.cos(a) * r * 0.3, cy + Math.sin(a) * r * 0.3); ctx.lineTo(cx + Math.cos(a) * r * 0.66, cy + Math.sin(a) * r * 0.66); }
-    ctx.stroke();
-  } else if (it.type === '1way' || it.type === 'wall') {
-    const rr = Math.min(6, h * 0.18);
-    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(cx - w / 2, cy - h / 2, w, h, rr) : ctx.rect(cx - w / 2, cy - h / 2, w, h);
-    ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = lw; ctx.strokeStyle = stroke; ctx.stroke();
-    ctx.beginPath();
-    for (let i = 1; i <= 3; i++) { const yy = cy - h / 2 + h * i / 4; ctx.moveTo(cx - w * 0.38, yy); ctx.lineTo(cx + w * 0.38, yy); }
-    ctx.lineWidth = lw * 0.6; ctx.strokeStyle = 'rgba(125,211,252,0.75)'; ctx.stroke();
-    // 토출 화살표 (아래쪽)
-    ctx.beginPath(); ctx.moveTo(cx - w * 0.1, cy + h / 2 + 1); ctx.lineTo(cx, cy + h / 2 + Math.max(6, h * 0.4)); ctx.lineTo(cx + w * 0.1, cy + h / 2 + 1);
-    ctx.strokeStyle = '#7DD3FC'; ctx.lineWidth = lw; ctx.stroke();
-  } else if (it.type === 'duct') {
-    ctx.fillStyle = fill; ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
-    ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
-    ctx.strokeRect(cx - w * 0.44, cy - h * 0.38, w * 0.88, h * 0.76);
-    ctx.beginPath();
-    ctx.moveTo(cx - w * 0.44, cy - h * 0.38); ctx.lineTo(cx + w * 0.44, cy + h * 0.38);
-    ctx.moveTo(cx - w * 0.44, cy + h * 0.38); ctx.lineTo(cx + w * 0.44, cy - h * 0.38);
-    ctx.lineWidth = lw * 0.55; ctx.strokeStyle = 'rgba(125,211,252,0.65)'; ctx.stroke();
-  } else {
-    // 4WAY 카세트 — 정사각 + X 대각선 + 4토출 화살표 + 동심원
-    ctx.fillStyle = fill; ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
-    ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
-    ctx.beginPath();
-    ctx.moveTo(cx - w / 2 + lw, cy - h / 2 + lw); ctx.lineTo(cx + w / 2 - lw, cy + h / 2 - lw);
-    ctx.moveTo(cx - w / 2 + lw, cy + h / 2 - lw); ctx.lineTo(cx + w / 2 - lw, cy - h / 2 + lw);
-    ctx.lineWidth = lw * 0.6; ctx.strokeStyle = 'rgba(125,211,252,0.8)'; ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx, cy, Math.min(w, h) * 0.4, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx, cy, Math.min(w, h) * 0.14, 0, Math.PI * 2); ctx.fillStyle = '#7DD3FC'; ctx.fill();
-    // 4방향 토출 화살표
-    ctx.fillStyle = '#38BDF8';
-    const a = Math.min(w, h) * 0.14;
-    for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-      const bx = cx + dx * (w / 2 + a * 0.5), by = cy + dy * (h / 2 + a * 0.5);
-      ctx.beginPath();
-      ctx.moveTo(bx + dx * a, by + dy * a);
-      ctx.lineTo(bx + (dx ? 0 : a), by + (dy ? 0 : a));
-      ctx.lineTo(bx - (dx ? 0 : a), by - (dy ? 0 : a));
-      ctx.closePath(); ctx.fill();
-    }
-  }
-  ctx.restore();
-  // 라벨: IDU-n / kW 2줄
-  const fs = opt.fontPx || 10.5;
-  const ly = cy + Math.max(h / 2, minPx / 2) + fs * 0.9;
-  tl(ctx, `IDU-${idx}`, cx, ly, fs, opt.sel ? '#FDE68A' : '#E0F2FE', 'center', 900);
-  tl(ctx, `${it.kw}kW`, cx, ly + fs * 1.08, fs * 0.92, opt.sel ? '#FDE68A' : '#7DD3FC', 'center', 800);
+  return { t, w: t.size[0] * S * k, h: t.size[1] * S * k };
 }
 
+/* 실내기 — 화이트 탑뷰 제품 디자인 + 파란 기류 토출 화살표 */
+function drawIduSymbol(ctx, tf, it, idx, opt = {}) {
+  const { w, h } = iduBoxPx(tf, it, opt);
+  const cx = tf.sx(it.x), cy = tf.sy(it.y);
+  ctx.save();
+  drawProductTop(ctx, { type: it.type, cx, cy, w, h, sel: !!opt.sel });
+  drawAirflow(ctx, { type: it.type, cx, cy, w, h, fs: opt.fontPx || 10.5 });
+  ctx.restore();
+}
+
+/* 실외기 — 실버 메탈릭 탑뷰 (듀얼 팬 그릴) */
 function drawOduSymbol(ctx, tf, res, opt = {}) {
   const S = tf.scale, cx = tf.sx(res.odu.x), cy = tf.sy(res.odu.y);
   const vert = res.dir === 'v';
   const ww = (vert ? 1000 : 1800) * S, hh = (vert ? 1800 : 1000) * S;
   const k = Math.max(1, 30 / Math.max(1, Math.min(ww, hh)));
-  const w = ww * k, h = hh * k;
+  drawProductTop(ctx, { type: 'odu', cx, cy, w: ww * k, h: hh * k, sel: !!opt.sel });
+}
+
+/* 미니 태그 박스 (관경 번호 · D:25A 등) */
+function miniTag(ctx, text, x, y, fs, col, border, fill) {
   ctx.save();
-  ctx.lineJoin = 'round';
-  ctx.fillStyle = 'rgba(28,22,12,0.95)'; ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
-  ctx.strokeStyle = '#FBBF24'; ctx.lineWidth = Math.max(1.6, Math.min(2.8, w * 0.04));
-  ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
-  ctx.strokeRect(cx - w / 2 + 4, cy - h / 2 + 4, w - 8, h - 8);
-  const r = Math.min(w, h) * 0.3;
-  const f1 = vert ? { x: cx, y: cy - h * 0.24 } : { x: cx - w * 0.24, y: cy };
-  const f2 = vert ? { x: cx, y: cy + h * 0.24 } : { x: cx + w * 0.24, y: cy };
-  ctx.strokeStyle = '#FDE68A'; ctx.lineWidth = Math.max(1, w * 0.02);
-  for (const f of [f1, f2]) {
-    ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(f.x, f.y, r * 0.28, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(f.x - r * 0.72, f.y - r * 0.72); ctx.lineTo(f.x + r * 0.72, f.y + r * 0.72);
-    ctx.moveTo(f.x - r * 0.72, f.y + r * 0.72); ctx.lineTo(f.x + r * 0.72, f.y - r * 0.72); ctx.stroke();
-  }
+  ctx.font = `900 ${fs}px ${FONT_STACK}`;
+  const padX = Math.max(3, fs * 0.42), h = Math.round(fs * 1.5);
+  const w = ctx.measureText(text).width + padX * 2;
+  const rx = x - w / 2, ry = y - h / 2, r = Math.min(4.5, h * 0.28);
+  ctx.beginPath();
+  ctx.moveTo(rx + r, ry); ctx.lineTo(rx + w - r, ry); ctx.quadraticCurveTo(rx + w, ry, rx + w, ry + r);
+  ctx.lineTo(rx + w, ry + h - r); ctx.quadraticCurveTo(rx + w, ry + h, rx + w - r, ry + h);
+  ctx.lineTo(rx + r, ry + h); ctx.quadraticCurveTo(rx, ry + h, rx, ry + h - r);
+  ctx.lineTo(rx, ry + r); ctx.quadraticCurveTo(rx, ry, rx + r, ry); ctx.closePath();
+  ctx.fillStyle = fill || 'rgba(6,14,27,0.94)'; ctx.fill();
+  ctx.lineWidth = Math.max(1, fs * 0.13); ctx.strokeStyle = border || 'rgba(56,189,248,0.8)'; ctx.stroke();
+  ctx.fillStyle = col || '#BAE6FD'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y + fs * 0.05);
   ctx.restore();
-  const hp = res.odu.hp ? `${res.odu.hp}HP` : '';
-  tl(ctx, `ODU ${hp}`, cx, cy - Math.max(h / 2, 30) - 9, opt.fontPx || 11, '#FDE68A', 'center', 900);
+  return { w, h };
+}
+
+/* 관경 번호 태그 (현장 CAD 스타일: 작은 사각 번호 박스 + 지시선) */
+function pipeNoTag(ctx, no, px, py, x, y, fs) {
+  const s = Math.max(12, Math.round(fs * 1.52));
+  /* 지시선 */
+  ctx.save();
+  ctx.strokeStyle = 'rgba(125,211,252,0.55)'; ctx.lineWidth = Math.max(1, fs * 0.11); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(x, y); ctx.stroke();
+  ctx.beginPath(); ctx.arc(px, py, Math.max(1.6, fs * 0.16), 0, Math.PI * 2); ctx.fillStyle = 'rgba(125,211,252,0.9)'; ctx.fill();
+  ctx.restore();
+  ctx.save();
+  const rx = x - s / 2, ry = y - s / 2, r = s * 0.16;
+  ctx.beginPath();
+  ctx.moveTo(rx + r, ry); ctx.lineTo(rx + s - r, ry); ctx.quadraticCurveTo(rx + s, ry, rx + s, ry + r);
+  ctx.lineTo(rx + s, ry + s - r); ctx.quadraticCurveTo(rx + s, ry + s, rx + s - r, ry + s);
+  ctx.lineTo(rx + r, ry + s); ctx.quadraticCurveTo(rx, ry + s, rx, ry + s - r);
+  ctx.lineTo(rx, ry + r); ctx.quadraticCurveTo(rx, ry, rx + r, ry); ctx.closePath();
+  ctx.fillStyle = 'rgba(6,14,27,0.96)'; ctx.fill();
+  ctx.lineWidth = Math.max(1.1, fs * 0.14); ctx.strokeStyle = '#38BDF8'; ctx.stroke();
+  ctx.fillStyle = '#FDE68A'; ctx.font = `900 ${Math.round(fs * 1.08)}px ${FONT_STACK}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(no), x, y + fs * 0.06);
+  ctx.restore();
+}
+
+/* 장비 육각형 콜아웃 태그 (모델명/ID · HP · OAC-n) — 현장 CAD 도면 표기 */
+function hexMetrics(ctx, L, fs) {
+  ctx.save();
+  ctx.font = `900 ${fs}px ${FONT_STACK}`;
+  let tw = 0;
+  for (const t of L) tw = Math.max(tw, ctx.measureText(t).width);
+  ctx.restore();
+  const lh = fs * 1.16;
+  const W = tw + fs * 1.5 + fs * 0.5;
+  const H = lh * 3 + fs * 1.0 + fs * 0.66;
+  return { W, H, lh };
+}
+function drawHexTag(ctx, cx, cy, L, m, opt) {
+  const { W, H, lh } = m;
+  const fs = opt.fs;
+  ctx.save();
+  /* 육각형 (좌우 수직변 · 상하 꼭지) */
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - H / 2);
+  ctx.lineTo(cx + W / 2, cy - H / 4);
+  ctx.lineTo(cx + W / 2, cy + H / 4);
+  ctx.lineTo(cx, cy + H / 2);
+  ctx.lineTo(cx - W / 2, cy + H / 4);
+  ctx.lineTo(cx - W / 2, cy - H / 4);
+  ctx.closePath();
+  ctx.fillStyle = opt.fill || 'rgba(7,16,31,0.94)'; ctx.fill();
+  ctx.lineWidth = Math.max(1.2, fs * 0.15); ctx.strokeStyle = opt.color || '#38BDF8'; ctx.stroke();
+  /* 내부 구분선 */
+  ctx.strokeStyle = 'rgba(125,211,252,0.22)'; ctx.lineWidth = Math.max(0.8, fs * 0.07);
+  ctx.beginPath();
+  ctx.moveTo(cx - W * 0.30, cy - lh * 0.55); ctx.lineTo(cx + W * 0.30, cy - lh * 0.55);
+  ctx.moveTo(cx - W * 0.30, cy + lh * 0.55); ctx.lineTo(cx + W * 0.30, cy + lh * 0.55);
+  ctx.stroke();
+  /* 3줄 텍스트 */
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `800 ${fs * 0.93}px ${FONT_STACK}`; ctx.fillStyle = '#E0F2FE'; ctx.fillText(L[0], cx, cy - lh);
+  ctx.font = `900 ${fs}px ${FONT_STACK}`; ctx.fillStyle = opt.accent || '#7DD3FC'; ctx.fillText(L[1], cx, cy + fs * 0.04);
+  ctx.font = `800 ${fs * 0.9}px ${FONT_STACK}`; ctx.fillStyle = opt.accent2 || '#FDE68A'; ctx.fillText(L[2], cx, cy + lh);
+  ctx.restore();
+}
+
+function drawLeader(ctx, ux, uy, tx, ty, fs) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(148,196,240,0.62)'; ctx.lineWidth = Math.max(1, fs * 0.11);
+  ctx.beginPath(); ctx.moveTo(ux, uy); ctx.lineTo(tx, ty); ctx.stroke();
+  ctx.beginPath(); ctx.arc(ux, uy, Math.max(1.5, fs * 0.16), 0, Math.PI * 2); ctx.fillStyle = 'rgba(186,230,253,0.95)'; ctx.fill();
+  ctx.restore();
+}
+
+/* 장비 옆 육각형 콜아웃 (실내기 + 실외기) — 트렁크 반대(바깥) 방향 배치 */
+function drawUnitCallouts(ctx, tf, design, result, opt) {
+  const fs = opt.fontPx || 10.5;
+  const S = tf.scale;
+  const gap = fs * 1.55;
+  const hasRes = result && !result.error;
+  const dir = hasRes ? result.dir : 'h';
+  const ind = design.items.filter(i => i.kind === 'indoor');
+  ind.forEach((it, i) => {
+    const idx = i + 1;
+    const { w, h } = iduBoxPx(tf, it, opt);
+    const cx = tf.sx(it.x), cy = tf.sy(it.y);
+    const meta = (design.equipMeta && design.equipMeta[it.id]) || {};
+    const hp = (Number(it.kw) || 0) / KW_PER_HP;
+    const L = [meta.model || `IDU-${idx}`, `${hp.toFixed(1)}HP`, `OAC-${idx}`];
+    const m = hexMetrics(ctx, L, fs);
+    let side = 0;
+    if (hasRes) { const b = (result.branches || []).find(q => q.id === it.id); if (b) side = b.side; }
+    let tx, ty;
+    if (dir === 'h') {
+      const outY = side || -1;                       // 화면 바깥 방향 (트렁크 반대)
+      tx = cx; ty = cy + outY * (h / 2 + gap + m.H / 2);
+    } else {
+      const outX = -(side || -1);
+      tx = cx + outX * (w / 2 + gap + m.W / 2); ty = cy;
+    }
+    /* 지시선: 단위 경계 → 태그 중심 */
+    const dx = tx - cx, dy = ty - cy;
+    const kk = Math.min((w / 2) / Math.max(1e-6, Math.abs(dx)), (h / 2) / Math.max(1e-6, Math.abs(dy)));
+    drawLeader(ctx, cx + dx * kk, cy + dy * kk, tx, ty, fs);
+    drawHexTag(ctx, tx, ty, L, m, { fs, color: '#38BDF8', accent: '#7DD3FC', accent2: '#FDE68A' });
+  });
+
+  /* 실외기 ODU 태그 */
+  if (hasRes && result.odu) {
+    const o = result.odu;
+    const vert = dir === 'v';
+    const cx = tf.sx(o.x), cy = tf.sy(o.y);
+    const ww = (vert ? 1000 : 1800) * S, hh = (vert ? 1800 : 1000) * S;
+    const k = Math.max(1, 30 / Math.max(1, Math.min(ww, hh)));
+    const w = ww * k, h = hh * k;
+    const meta = (design.equipMeta && design.equipMeta[design.items.find(q => q.kind === 'outdoor')?.id]) || {};
+    const L = [meta.model || 'ODU', `${o.hp || '-'}HP`, 'ODU-1'];
+    const m = hexMetrics(ctx, L, fs);
+    const side = Math.sign(result.T - o.v) || 1;     // toward trunk (v axis)
+    let tx, ty;
+    if (dir === 'h') { tx = cx; ty = cy + side * (h / 2 + gap + m.H / 2); }
+    else { tx = cx - side * (w / 2 + gap + m.W / 2); ty = cy; }
+    const dx = tx - cx, dy = ty - cy;
+    const kk = Math.min((w / 2) / Math.max(1e-6, Math.abs(dx)), (h / 2) / Math.max(1e-6, Math.abs(dy)));
+    drawLeader(ctx, cx + dx * kk, cy + dy * kk, tx, ty, fs);
+    drawHexTag(ctx, tx, ty, L, m, { fs, color: '#FBBF24', accent: '#FDE68A', accent2: '#FDE68A' });
+  }
+}
+
+/* Y자/갈래 분기관 CAD 심볼 (본관 → 가지관이 부드럽게 갈라지는 Y-티 형상) */
+function drawYJoint(ctx, x, y, ang, r, label, fs) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(ang);
+  /* 갈래 외곽 (곡선 Y-티) */
+  ctx.beginPath();
+  ctx.moveTo(-0.62 * r, -1.06 * r);
+  ctx.quadraticCurveTo(0.30 * r, -0.56 * r, 1.28 * r, 0);
+  ctx.quadraticCurveTo(0.30 * r, 0.56 * r, -0.62 * r, 1.06 * r);
+  ctx.quadraticCurveTo(-0.34 * r, 0, -0.62 * r, -1.06 * r);
+  ctx.closePath();
+  const g = ctx.createLinearGradient(-0.6 * r, 0, 1.2 * r, 0);
+  g.addColorStop(0, 'rgba(12,74,110,0.96)'); g.addColorStop(1, 'rgba(251,113,133,0.55)');
+  ctx.fillStyle = g; ctx.fill();
+  ctx.lineWidth = Math.max(1.4, r * 0.13); ctx.strokeStyle = '#7DD3FC'; ctx.stroke();
+  /* 갈래 중심선 (로즈 강조) */
+  ctx.strokeStyle = '#FB7185'; ctx.lineWidth = Math.max(1.2, r * 0.13); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-0.42 * r, 0); ctx.lineTo(0.92 * r, 0); ctx.stroke();
+  /* 본관 접속점 */
+  ctx.beginPath(); ctx.arc(0, 0, Math.max(1.8, r * 0.20), 0, Math.PI * 2); ctx.fillStyle = '#FDE68A'; ctx.fill();
+  ctx.restore();
+  /* 소형 태그 (Y1 · Y2 …) */
+  if (label) {
+    const lx = 1.05 * r, ly = -1.25 * r;
+    const px = x + lx * Math.cos(ang) - ly * Math.sin(ang);
+    const py = y + lx * Math.sin(ang) + ly * Math.cos(ang);
+    miniTag(ctx, label, px, py, Math.max(8.5, fs * 0.86), '#BAE6FD', 'rgba(56,189,248,0.85)');
+  }
+}
+
+/* 드레인 주요 구간 규격 미니 라벨 (D:25A) */
+function drainLabelPoints(pts, fracs) {
+  const out = [];
+  if (!pts || pts.length < 2) return out;
+  const segs = []; let total = 0;
+  for (let i = 1; i < pts.length; i++) { const L = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); if (L > 0) { segs.push({ a: pts[i - 1], b: pts[i], L }); total += L; } }
+  if (!(total > 0)) return out;
+  for (const f of (fracs || [0.32, 0.74])) {
+    let d = total * f;
+    for (const s of segs) {
+      if (d <= s.L) { const t = d / s.L; out.push({ x: s.a.x + (s.b.x - s.a.x) * t, y: s.a.y + (s.b.y - s.a.y) * t, dx: (s.b.x - s.a.x) / s.L, dy: (s.b.y - s.a.y) / s.L }); break; }
+      d -= s.L;
+    }
+  }
+  return out;
+}
+function drawDrainLabels(ctx, tf, result, fs) {
+  const main = (result.routes && result.routes.drain && result.routes.drain[0]) || null;
+  if (!main || main.length < 2) return;
+  /* Y관 라벨/분기선과 겹치지 않는 위치(구간 비율)만 골라 최대 2개 */
+  const avoid = (result.yJoints || []).map(y => ({ x: tf.sx(y.x), y: tf.sy(y.y) }));
+  const minGap = Math.max(34, fs * 3.4);
+  const picks = drainLabelPoints(main, [0.06, 0.18, 0.30, 0.5, 0.70, 0.82, 0.94]).filter(q => {
+    const x = tf.sx(q.x), y = tf.sy(q.y);
+    return avoid.every(p => Math.hypot(p.x - x, p.y - y) > minGap);
+  });
+  const chosen = picks.length <= 2 ? picks : [picks[0], picks[picks.length - 1]];
+  for (const q of chosen) {
+    const x = tf.sx(q.x), y = tf.sy(q.y);
+    /* 선분 진행 방향(화면)의 수직 — 화면 아래쪽으로 띄워 드레인 선 바로 아래에 표기 */
+    const sx = q.dx, sy = -q.dy;
+    let nx = -sy, ny = sx;
+    if (Math.abs(sx) >= Math.abs(sy)) { if (ny < 0) { nx = -nx; ny = -ny; } }
+    else if (nx < 0) { nx = -nx; ny = -ny; }
+    const off = fs * 1.05;
+    miniTag(ctx, 'D:25A', x + nx * off, y + ny * off, Math.max(8.5, fs * 0.82), '#6EE7B7', 'rgba(52,211,153,0.85)', 'rgba(4,22,17,0.94)');
+  }
 }
 
 export function drawDesign(ctx, tf, design, result, opt = {}) {
@@ -602,6 +789,7 @@ export function drawDesign(ctx, tf, design, result, opt = {}) {
     }
     // ── 2) 드레인 ──
     for (const p of result.routes.drain || []) strokePts(ctx, tf, p, '#34D399', 2.1, []);
+    if (!opt.hideLabels) drawDrainLabels(ctx, tf, result, fontPx);
     // ── 3) 냉매 (액관 시안 + 가스관 레드 트윈) ──
     ctx.save();
     ctx.shadowColor = 'rgba(56,189,248,0.55)'; ctx.shadowBlur = 6;
@@ -615,19 +803,20 @@ export function drawDesign(ctx, tf, design, result, opt = {}) {
       strokePts(ctx, tf, offsetManhattan(p, 150), '#FB7185', 2.0, []);
     }
 
-    // ── 4) Y관 (분기관) ──
+    // ── 4) Y자/갈래 분기관 (Branch Joint CAD 심볼) ──
+    const yr = Math.max(9, Math.min(24, 250 * S));
     for (const y of result.yJoints) {
-      const x = tf.sx(y.x), yy = tf.sy(y.y), r = Math.max(6.5, 190 * S);
-      ctx.save();
-      ctx.beginPath(); ctx.moveTo(x, yy - r); ctx.lineTo(x + r, yy); ctx.lineTo(x, yy + r); ctx.lineTo(x - r, yy); ctx.closePath();
-      ctx.fillStyle = '#0C4A6E'; ctx.fill(); ctx.lineWidth = 1.6; ctx.strokeStyle = '#7DD3FC'; ctx.stroke();
-      ctx.beginPath(); ctx.arc(x, yy, Math.max(2, r * 0.28), 0, Math.PI * 2); ctx.fillStyle = '#BAE6FD'; ctx.fill();
-      ctx.restore();
-      tl(ctx, y.label, x + r + 7, yy + r + 8, fontPx - 0.5, '#7DD3FC', 'left', 900);
+      const x = tf.sx(y.x), yy = tf.sy(y.y);
+      const b = (result.branches || []).find(q => Math.abs(q.bu - y.u) < 1);
+      let wdx = 0, wdy = 0;
+      if (b) { if (result.dir === 'h') wdy = Math.sign(b.vEdge - result.T) || 1; else wdx = Math.sign(b.vEdge - result.T) || 1; }
+      else { if (result.dir === 'h') wdy = 1; else wdx = 1; }
+      const ang = Math.atan2(-wdy, wdx);
+      drawYJoint(ctx, x, yy, ang, yr, y.label, fontPx);
     }
   }
 
-  // ── 5) 장비 심볼 ──
+  // ── 5) 장비 심볼 (화이트 탑뷰 제품 디자인) ──
   let idx = 0;
   for (const it of design.items) {
     if (it.kind === 'indoor') { idx++; drawIduSymbol(ctx, tf, it, idx, { sel: opt.selId === it.id, fontPx, minPx: opt.minSymPx || 20 }); }
@@ -642,29 +831,34 @@ export function drawDesign(ctx, tf, design, result, opt = {}) {
   if (result && !result.error && result.odu) drawOduSymbol(ctx, tf, result, { fontPx });
   else for (const it of design.items) if (it.kind === 'outdoor') {
     const x = tf.sx(it.x), y = tf.sy(it.y);
-    ctx.save(); ctx.fillStyle = 'rgba(28,22,12,0.95)'; ctx.strokeStyle = '#FBBF24'; ctx.lineWidth = 1.8;
-    ctx.fillRect(x - 22, y - 12, 44, 24); ctx.strokeRect(x - 22, y - 12, 44, 24); ctx.restore();
+    drawProductTop(ctx, { type: 'odu', cx: x, cy: y, w: 44, h: 24 });
     tl(ctx, 'ODU', x, y - 20, fontPx, '#FDE68A');
   }
 
-  // ── 6) 관경 배지 (2줄: Ø액관(시안) / 가스관(레드) · 겹치지 않게 레인 스태거) ──
+  // ── 5b) 현장 CAD 육각형 콜아웃 태그 (모델명/ID · HP · OAC-n) ──
+  if (!opt.hideLabels) drawUnitCallouts(ctx, tf, design, result, opt);
+
+  // ── 6) 관경 표기 — 현장 번호 태그(CAD, 기본) / 직접 표기(Φ) 토글 ──
   if (result && !result.error && !opt.hideLabels) {
-    let mi = 0, bi = 0;
+    const mode = design.labelMode === 'direct' ? 'direct' : 'cad';
     const F = opt.pillPx || fontPx - 0.5;
     const compact = opt.compact != null ? opt.compact : (tf.w != null && tf.w < 600);
     for (const l of result.labels) {
-      let x = tf.sx(l.x), y = tf.sy(l.y);
+      const px = tf.sx(l.x), py = tf.sy(l.y);
+      let x = px, y = py;
       if (l.kind === 'main') {
         if (l.short || (compact && l.len * S < 72)) continue;
-        mi++;
-        if (result.dir === 'h') y -= F * 1.6; else x -= F * 3.5;
+        if (mode === 'cad') { if (result.dir === 'h') y -= F * 1.9; else x -= F * 2.6; }
+        else { if (result.dir === 'h') y -= F * 1.6; else x -= F * 3.5; }
       } else if (l.kind === 'branch') {
         if (compact && (l.len || 0) * S < 64) continue;
-        bi++;
+        if (mode === 'cad') { if (result.dir === 'h') x += F * 1.55; else y -= F * 1.8; }
       } else {
-        if (result.dir === 'h') x += F * 4.2; else y -= F * 1.7;
+        if (mode === 'cad') { if (result.dir === 'h') x += F * 2.4; else y -= F * 1.9; }
+        else { if (result.dir === 'h') x += F * 4.2; else y -= F * 1.7; }
       }
-      pill2(ctx, l, x, y, F);
+      if (mode === 'cad') pipeNoTag(ctx, pipeTagNo(l.liq, l.gas), px, py, x, y, F);
+      else pill2(ctx, l, x, y, F);
     }
   }
   ctx.restore();
@@ -805,14 +999,14 @@ export function renderDesignPng({ prims, design, result, meta = {} }) {
   ctx.fillText(`다온소프트 DAONSOFT · ${meta.siteName || '현장명 미입력'} · ${meta.date || ''}`, W - 44, 50);
 
   // 도면 프레임
-  const FX = 40, FY = 96, FW = W - 80, FH = 1232;
+  const FX = 40, FY = 96, FW = W - 80, FH = 1200;
   roundRect(ctx, FX, FY, FW, FH, 18); ctx.fillStyle = '#0B1424'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#1E3A5F'; ctx.stroke();
   ctx.save(); roundRect(ctx, FX, FY, FW, FH, 18); ctx.clip();
 
   // 도면 범위 계산 (원본 + 설계 확장)
   const bb = computePrimsBBox(prims);
   let x0 = bb.x0, y0 = bb.y0, x1 = bb.x1, y1 = bb.y1;
-  if (design && design.items) for (const it of design.items) { x0 = Math.min(x0, it.x - 1500); x1 = Math.max(x1, it.x + 1500); y0 = Math.min(y0, it.y - 1500); y1 = Math.max(y1, it.y + 1500); }
+  if (design && design.items) for (const it of design.items) { x0 = Math.min(x0, it.x - 1900); x1 = Math.max(x1, it.x + 1900); y0 = Math.min(y0, it.y - 1900); y1 = Math.max(y1, it.y + 1900); }
   if (result && !result.error) for (const y of result.yJoints) { x0 = Math.min(x0, y.x - 900); x1 = Math.max(x1, y.x + 900); }
   const pad = 46;
   const sx = (FW - pad * 2) / (x1 - x0), sy = (FH - pad * 2) / (y1 - y0);
@@ -830,7 +1024,7 @@ export function renderDesignPng({ prims, design, result, meta = {} }) {
   // 원본 건축 도면 (설계가 있으면 살짝 가라앉혀 강조)
   drawPrims(ctx, tf, prims, { alpha: design && design.items && design.items.length ? 0.72 : 1 });
   // 설계 오버레이
-  drawDesign(ctx, tf, design, result, { fontPx: 21, pillPx: 18, minSymPx: 64, hideLabels: false });
+  drawDesign(ctx, tf, design, result, { fontPx: 20, pillPx: 17, minSymPx: 62, hideLabels: false });
 
   // 도면 내 타이틀 블록 (좌하단)
   const tbW = 600, tbH = 150, tbX = FX + 22, tbY = FY + FH - tbH - 22;
@@ -840,7 +1034,7 @@ export function renderDesignPng({ prims, design, result, meta = {} }) {
   ctx.font = '700 19px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.fillStyle = '#94A3B8';
   ctx.fillText(`도면: ${meta.drawing || '-'}`, tbX + 20, tbY + 72);
   ctx.fillText(`작성일: ${meta.date || '-'} · 1차 자동 설계 초안 (참고용)`, tbX + 20, tbY + 102);
-  ctx.fillText('에어산출 PRO v3.0 · 다온소프트', tbX + 20, tbY + 130);
+  ctx.fillText('에어산출 PRO v3.1 · 다온소프트', tbX + 20, tbY + 130);
   ctx.restore();
 
   // 하단 밴드: 범례 · 요약 · 고지
@@ -852,22 +1046,44 @@ export function renderDesignPng({ prims, design, result, meta = {} }) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '900 22px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.fillStyle = '#7DD3FC';
   ctx.fillText('범례 LEGEND', lx, ly);
   const legend = [
-    ['line', '#38BDF8', '냉매 액관 (Ø)'], ['line', '#FB7185', '냉매 가스관 (Ø)'],
-    ['line', '#34D399', '드레인 배관 (D 입상)'], ['dash', '#FBBF24', '전원선 — 분전반(P)'],
-    ['dashdot', '#E879F9', '통신/제어선 — 중앙제어(C)'], ['dia', '#7DD3FC', 'Y관 분기관 (Y1, Y2…)'],
-    ['box', '#38BDF8', '실내기 (4WAY·1WAY·원형·덕트·벽걸이)'], ['box', '#FBBF24', '실외기 ODU (추천 HP)']
+    ['line', '#38BDF8', '냉매 액관 (트윈)'], ['line', '#FB7185', '냉매 가스관'],
+    ['line', '#34D399', '드레인 (D:25A)'], ['dash', '#FBBF24', '전원선 — 분전반 P'],
+    ['dashdot', '#E879F9', '통신/제어선 — 중앙제어 C'], ['dia', '#7DD3FC', 'Y자 분기관 (Y1, Y2…)'],
+    ['box', '#38BDF8', '실내기 IDU (6종 화이트 탑뷰)'], ['hex', '#FBBF24', '⬡ 육각 콜아웃 (모델·HP·OAC-n)']
   ];
   legend.forEach((g, i) => {
     const col = i < 4 ? 0 : 1, row = i % 4;
-    const x = lx + col * 330, y = ly + 44 + row * 33;
+    const x = lx + col * 330, y = ly + 40 + row * 30;
     ctx.save(); ctx.strokeStyle = g[1]; ctx.lineWidth = 3.2; ctx.setLineDash(g[0] === 'dash' ? [10, 6] : g[0] === 'dashdot' ? [14, 5, 3, 5] : []);
     ctx.beginPath();
-    if (g[0] === 'dia') { ctx.moveTo(x + 22, y - 10); ctx.lineTo(x + 32, y); ctx.lineTo(x + 22, y + 10); ctx.lineTo(x + 12, y); ctx.closePath(); ctx.fillStyle = '#0C4A6E'; ctx.fill(); ctx.stroke(); }
-    else if (g[0] === 'box') { ctx.strokeRect(x + 8, y - 9, 28, 18); ctx.fillStyle = 'rgba(11,34,62,0.95)'; ctx.fill(); }
+    if (g[0] === 'dia') {
+      /* Y자/갈래 분기관 미니 심볼 */
+      ctx.moveTo(x + 8, y - 11); ctx.quadraticCurveTo(x + 22, y - 7, x + 36, y);
+      ctx.quadraticCurveTo(x + 22, y + 7, x + 8, y + 11); ctx.quadraticCurveTo(x + 13, y, x + 8, y - 11); ctx.closePath();
+      ctx.fillStyle = 'rgba(12,74,110,0.95)'; ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.strokeStyle = '#FB7185'; ctx.lineWidth = 2.2; ctx.moveTo(x + 13, y); ctx.lineTo(x + 30, y); ctx.stroke();
+    }
+    else if (g[0] === 'box') { ctx.fillStyle = 'rgba(11,34,62,0.95)'; ctx.fillRect(x + 8, y - 9, 28, 18); ctx.strokeRect(x + 8, y - 9, 28, 18); }
+    else if (g[0] === 'hex') { ctx.beginPath(); ctx.moveTo(x + 22, y - 12); ctx.lineTo(x + 32, y - 6); ctx.lineTo(x + 32, y + 6); ctx.lineTo(x + 22, y + 12); ctx.lineTo(x + 12, y + 6); ctx.lineTo(x + 12, y - 6); ctx.closePath(); ctx.fillStyle = 'rgba(11,34,62,0.95)'; ctx.fill(); ctx.stroke(); }
     else { ctx.moveTo(x, y); ctx.lineTo(x + 44, y); ctx.stroke(); }
     ctx.restore();
-    ctx.font = '700 18px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.fillStyle = '#CBD5E1'; ctx.textAlign = 'left';
+    ctx.font = '700 17.5px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.fillStyle = '#CBD5E1'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText(g[2], x + 56, y);
+  });
+
+  /* ── 관경 번호 태그 매칭표 (1~6) ── */
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.font = '900 18px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.fillStyle = '#7DD3FC';
+  ctx.fillText('관경 번호 태그 PIPE TAG (1~6)', lx, ly + 170);
+  PIPE_TAGS.forEach((pt, i) => {
+    const bx = lx + i * 112, by = ly + 186;
+    ctx.save();
+    roundRect(ctx, bx, by, 26, 26, 5); ctx.fillStyle = 'rgba(6,14,27,0.96)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#38BDF8'; ctx.stroke();
+    ctx.fillStyle = '#FDE68A'; ctx.font = '900 17px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(pt.no), bx + 13, by + 14);
+    ctx.restore();
+    ctx.font = '700 14.5px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.fillStyle = '#CBD5E1'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(`Ø${pt.liq}/${pt.gas}`, bx + 30, by + 13);
   });
 
   // 요약
@@ -883,14 +1099,15 @@ export function renderDesignPng({ prims, design, result, meta = {} }) {
     lines.push(`추천 실외기: ${result.odu.hp}HP (${result.odu.kw} kW) · 접속률 ${result.ratio.toFixed(1)}% (${result.ratioStatus})`);
     lines.push(`냉매배관: 주배관 ${(result.lengths.refMain / 1000).toFixed(1)} m + 가지 ${(result.lengths.refBranch / 1000).toFixed(1)} m = ${(result.lengths.refTotal / 1000).toFixed(1)} m · Y관 ${result.yCount}개 · 유선리모컨 ${result.remoteCount}개`);
     lines.push(`드레인 ${(result.lengths.drain / 1000).toFixed(1)} m · 전원 ${(result.lengths.power / 1000).toFixed(1)} m · 통신 ${(result.lengths.comm / 1000).toFixed(1)} m · 주배관 방향 ${result.dir === 'h' ? '가로' : '세로'}`);
+    lines.push(`관경 표기: ${design.labelMode === 'direct' ? 'Φ 관경 직접 표기' : '현장 번호 태그(1~6) + 매칭표'} · 기류 화살표(파랑) · D:25A 드레인 규격`);
   } else lines.push('설계 결과 없음 — 자동 배관 설계를 실행하세요.');
-  lines.forEach((t, i) => { ctx.fillStyle = '#E2E8F0'; ctx.fillText(t, sxx, ly + 44 + i * 33); });
+  lines.forEach((t, i) => { ctx.fillStyle = '#E2E8F0'; ctx.fillText(t, sxx, ly + 40 + i * 30); });
 
   // 고지
   const nx = FX + 1560, nw = FX + FW - nx - 28;
   ctx.font = '900 22px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.fillStyle = '#FCD34D'; ctx.fillText('⚠ 설계 고지 NOTICE', nx, ly);
   ctx.font = '700 17.5px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.fillStyle = '#FDE68A';
-  wrapLines(ctx, DESIGN_NOTICE, nw).forEach((t, i) => ctx.fillText(t, nx, ly + 42 + i * 28));
+  wrapLines(ctx, DESIGN_NOTICE, nw).forEach((t, i) => ctx.fillText(t, nx, ly + 40 + i * 28));
 
   return cv;
 }

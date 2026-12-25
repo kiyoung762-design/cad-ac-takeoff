@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0B1220" />
 <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="./assets/icon-192.png" />
-<link rel="stylesheet" href="./css/app.css?v=3" />
+<link rel="stylesheet" href="./css/app.css?v=4" />
 </head>
 <body>
 
@@ -118,7 +118,7 @@
   </div>
 </section>
 
-<!-- ══════════════ 2. 자동 설계 (v3.0 종합 설계 워크플로우) ══════════════ -->
+<!-- ══════════════ 2. 자동 설계 (v3.1 종합 설계 워크플로우 · 화이트 탑뷰 · 현장 CAD 표기) ══════════════ -->
 <section class="pane" id="pane-design">
   <div class="card design-subnav">
     <div class="seg design-subseg" id="designSubSeg" role="tablist" aria-label="설계 워크플로우 단계">
@@ -144,12 +144,22 @@
         <button class="seg-btn" data-tool="delete">🗑 장비 삭제</button>
       </div>
     </div>
+    <div class="ptype-bar" id="designTypeBar" role="group" aria-label="장비 종류 선택 (미니 탑뷰 아이콘)">
+      <button class="ptype-btn active" data-type="4way" title="4WAY 카세트"><i class="pt-ico" data-ico="4way"></i><span>4WAY</span></button>
+      <button class="ptype-btn" data-type="2way" title="2WAY 카세트"><i class="pt-ico" data-ico="2way"></i><span>2WAY</span></button>
+      <button class="ptype-btn" data-type="1way" title="1WAY 카세트"><i class="pt-ico" data-ico="1way"></i><span>1WAY</span></button>
+      <button class="ptype-btn" data-type="round" title="원형(360) 카세트"><i class="pt-ico" data-ico="round"></i><span>원형(360)</span></button>
+      <button class="ptype-btn" data-type="duct" title="덕트형"><i class="pt-ico" data-ico="duct"></i><span>덕트형</span></button>
+      <button class="ptype-btn" data-type="wall" title="벽걸이"><i class="pt-ico" data-ico="wall"></i><span>벽걸이</span></button>
+      <button class="ptype-btn" data-type="odu" title="실외기 ODU"><i class="pt-ico" data-ico="odu"></i><span>실외기</span></button>
+    </div>
     <div class="design-opt-row" id="designIndoorOpts">
       <label>실내기 종류
         <select id="designType">
           <option value="4way">4WAY 카세트</option>
+          <option value="2way">2WAY 카세트</option>
           <option value="1way">1WAY</option>
-          <option value="round">원형 카세트</option>
+          <option value="round">원형(360) 카세트</option>
           <option value="duct">덕트형</option>
           <option value="wall">벽걸이</option>
         </select>
@@ -176,6 +186,13 @@
       <label>ODU–IDU 수직 고저차 (m) <small>④ 규정 체크 연동</small><input type="number" id="designHOduIdu" min="0" step="0.5" inputmode="decimal" placeholder="0" /></label>
       <label>IDU–IDU 수직 고저차 (m) <small>④ 규정 체크 연동</small><input type="number" id="designHIduIdu" min="0" step="0.5" inputmode="decimal" placeholder="0" /></label>
     </div>
+    <div class="pipe-tool-row">
+      <span class="ptr-lbl">🏷 관경 표기</span>
+      <div class="seg pipe-label-seg" id="pipeLabelSeg" role="group" aria-label="관경 표기 방식">
+        <button class="seg-btn active" data-mode="cad">현장 번호 태그 (CAD)</button>
+        <button class="seg-btn" data-mode="direct">Φ 관경 직접 표기</button>
+      </div>
+    </div>
     <div class="row-actions">
       <button class="btn accent sm" id="btnDesignExample">🪄 예시 배치 넣기</button>
       <button class="btn primary sm" id="btnDesignRun">⚙ 자동 배관 설계 실행</button>
@@ -186,6 +203,17 @@
   </div>
 
   <div id="viewerSlot3" class="viewer-slot"></div>
+
+  <div class="pipe-legend" id="pipeLegend" aria-label="관경 번호 태그 매칭표">
+      <span class="pl-title">관경 번호 매칭표</span>
+      <span class="pl-item"><b>1</b>Φ6.35/12.7</span>
+      <span class="pl-item"><b>2</b>Φ9.52/15.88</span>
+      <span class="pl-item"><b>3</b>Φ9.52/19.05</span>
+      <span class="pl-item"><b>4</b>Φ12.7/22.2</span>
+      <span class="pl-item"><b>5</b>Φ12.7/28.58</span>
+      <span class="pl-item"><b>6</b>Φ15.88/28.58</span>
+      <span class="pl-note">⬡ 육각 태그 = 모델명/ID·HP·OAC-n · <em>›››</em> 파랑 기류 화살표 · D:25A 드레인 규격 · Y자 분기관 Y1·Y2…</span>
+    </div>
 
   <div class="card design-result-card" id="designResultCard">
     <h3>📊 자동 설계 결과 <small id="designResultSub">아직 설계 전</small></h3>
@@ -286,7 +314,7 @@
       <p class="hint">단위부하(참고 W/㎡)와 층고 보정(2.7m=1.0, 1m 높을 때마다 +8%)으로 실별 필요 냉방부하(kW)를 계산하고, 용량에 맞는 <b>실내기 타입·용량을 자동 추천</b>합니다. 면적은 ㎡ / 평 자동 환산됩니다.</p>
       <div class="table-wrap">
         <table class="load-table">
-          <thead><tr><th>실명</th><th class="r">면적</th><th>단위</th><th class="r">㎡ 환산</th><th>용도 (참고 W/㎡)</th><th class="r">층고 (m)</th><th class="r">층고 보정</th><th class="r">필요 부하 (kW)</th><th>추천 실내기</th><th></th></tr></thead>
+          <thead><tr><th>실명</th><th class="r">면적</th><th>단위</th><th class="r">㎡ 환산</th><th>용도 (참고 W/㎡)</th><th class="r">층고 (m)</th><th class="r">층고 보정</th><th class="r">필요 부하 (kW)</th><th>실내기 타입</th><th>추천 실내기</th><th></th></tr></thead>
           <tbody id="loadBody"></tbody>
         </table>
       </div>
@@ -489,7 +517,7 @@
       <button class="btn ghost" id="btnPrint">🖨 A4 인쇄 / PDF 저장</button>
       <button class="btn accent" id="btnDxf2" hidden>⬇ 변환된 .DXF 다운로드</button>
     </div>
-    <p class="hint">엑셀 파일은 <b>견적요약 · 자재산출내역 · 도면원본측정 · 장비리스트 · 배관규정체크</b> 5개 시트로 저장됩니다. <b>종합 설계 보고서</b>는 표지·장비 스케줄·배관 계통도·배선 계통도·규정 체크표·냉매 계산서·견적 총괄을 A4로 인쇄/PDF 저장합니다.</p>
+    <p class="hint">엑셀 파일은 <b>견적요약 · 자재산출내역 · 도면원본측정 · 장비리스트 · 배관규정체크</b> 5개 시트로 저장됩니다. <b>종합 설계 보고서</b>는 표지·장비 스케줄·평면 배치도·배관 계통도·배선 계통도·규정 체크표·냉매 계산서·견적 총괄을 A4로 인쇄/PDF 저장합니다.</p>
   </div>
 </section>
 
@@ -563,11 +591,11 @@
     <div class="modal-body">
       <ol class="help-steps">
         <li><b>도면·업로드</b> — .DWG를 올리면 브라우저 안에서 DXF로 자동 변환해 산출합니다. 변환된 .DXF도 내려받을 수 있습니다. .DXF는 바로 해석합니다. 내장 샘플 4종(설계용 빈 오피스 건축도면 포함).</li>
-        <li><b>✨ 자동 설계 (v3.0 종합 설계 워크플로우 · 5서브뷰)</b> — ① <b>평면 배치</b>: 도면 위에 실내기·실외기를 클릭 배치하고 [자동 배관 설계 실행] → 직교 트렁크-브랜치 배관·Y관·관경·추천 실외기·접속률. 실외기 위치(옥상/지상/실외기실)와 ODU–IDU · IDU–IDU 수직 고저차를 입력합니다. ② <b>계통도</b>: ODU → Y관 → IDU 트리와 구간별 관경·길이(m)를 자동 생성(클릭 시 상세, PNG 2400×1400 저장). ③ <b>배선·제어</b>: 통신 데이지체인·중앙제어기·유선리모컨·전원선(3Ø 380V / 1Ø 220V) 계통도와 참고 전선·차단기 규격표. ④ <b>규정 체크</b>: 접속률·최대 대수·총 연장·최장 실배관·등가길이·첫 분기관 이후·ODU–IDU·IDU–IDU 고저차 8항목을 실시간 합격/주의/초과 판정(기준값 직접 수정). ⑤ <b>부하·장비</b>: 실별 면적·용도·층고로 필요 냉방부하(kW)와 추천 실내기를 계산해 평면 배치에 적용, 편집 가능한 장비 스케줄(모델명 입력).</li>
+        <li><b>✨ 자동 설계 (v3.1 종합 설계 워크플로우 · 5서브뷰)</b> — ① <b>평면 배치</b>(v3.1): 화이트 탑뷰 제품 심볼(4WAY·2WAY·1WAY·원형(360)·덕트형·벽걸이·실외기)을 클릭 배치하고 [자동 배관 설계 실행] → 직교 트렁크-브랜치 배관·Y관·관경·추천 실외기·접속률. 실외기 위치(옥상/지상/실외기실)와 ODU–IDU · IDU–IDU 수직 고저차를 입력합니다. ② <b>계통도</b>: ODU → Y관 → IDU 트리와 구간별 관경·길이(m)를 자동 생성(클릭 시 상세, PNG 2400×1400 저장). ③ <b>배선·제어</b>: 통신 데이지체인·중앙제어기·유선리모컨·전원선(3Ø 380V / 1Ø 220V) 계통도와 참고 전선·차단기 규격표. ④ <b>규정 체크</b>: 접속률·최대 대수·총 연장·최장 실배관·등가길이·첫 분기관 이후·ODU–IDU·IDU–IDU 고저차 8항목을 실시간 합격/주의/초과 판정(기준값 직접 수정). ⑤ <b>부하·장비</b>: 실별 면적·용도·층고로 필요 냉방부하(kW)와 추천 실내기를 계산해 평면 배치에 적용, 편집 가능한 장비 스케줄(모델명 입력).</li>
         <li><b>⚡ 산출·견적 반영</b> — 설계 반영 시 설계 레이어가 매핑·산출·냉매에 추가되고, <b>냉매·부자재 탭</b>의 [설계 계통도 구간별 관경×길이 자동 불러오기]로 관경별 액관 길이와 추가 냉매 충전량(kg)이 정밀 계산됩니다. 실외기 받침대·중장비도 여기서 조정합니다.</li>
         <li><b>레이어 매핑</b> — 레이어 이름(또는 <b>색상별 · 선종류별</b>)로 묶인 그룹을 냉매배관 / 드레인 / 전원 / 통신 / 덕트 / 제외 중 어디인지 지정합니다. 행을 누르면 도면에서 강조됩니다.</li>
         <li><b>자재 산출</b> — 실내기 수직 입상 · 할증률 · 지지 간격을 바꾸면 물량이 즉시 다시 계산됩니다.</li>
-        <li><b>내역·내보내기</b> — 엑셀(.xlsx · <b>5시트</b>: 견적요약·자재산출내역·도면원본측정·장비리스트·배관규정체크) / CSV / A4 인쇄(PDF), 그리고 <b>📑 종합 설계 보고서</b>(표지·장비 스케줄·배관 계통도·배선 계통도·규정 체크표·냉매 계산서·견적 총괄)를 A4로 인쇄/PDF 저장합니다.</li>
+        <li><b>내역·내보내기</b> — 엑셀(.xlsx · <b>5시트</b>: 견적요약·자재산출내역·도면원본측정·장비리스트·배관규정체크) / CSV / A4 인쇄(PDF), 그리고 <b>📑 종합 설계 보고서</b>(표지·장비 스케줄·평면 배치도·배관 계통도·배선 계통도·규정 체크표·냉매 계산서·견적 총괄)를 A4로 인쇄/PDF 저장합니다.</li>
       </ol>
       <p class="muted">※ 기본 단가는 <b>참고 단가</b>입니다. 실제 매입가·노무비를 입력해 주세요. 모든 계산은 이 브라우저 안에서만 이루어지며 도면은 외부로 전송되지 않습니다. 입력값은 이 기기의 브라우저 저장소(localStorage)에 자동 저장됩니다.</p>
     </div>
@@ -580,6 +608,6 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="./vendor/xlsx.full.min.js"></script>
-<script type="module" src="./js/app.js?v=3"></script>
+<script type="module" src="./js/app.js?v=4"></script>
 </body>
 </html>

@@ -524,3 +524,30 @@ code{background:rgba(56,189,248,.12); border-radius:4px; padding:1px 5px; font-s
 
 .schem-hint{display:none; margin-top:6px; text-align:center; font-size:10.5px; font-weight:800; color:var(--muted);}
 @media (max-width:560px){ .schem-hint{display:block;} }
+
+/* ═══════════════ v3.1 — 화이트 탑뷰 제품 아이콘 · 현장 CAD 표기 ═══════════════ */
+.ptype-bar{display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 0;}
+.ptype-btn{display:inline-flex; align-items:center; gap:6px; padding:5px 9px 5px 6px; border-radius:10px; border:1px solid var(--line,#1E3A5F); background:rgba(13,26,46,.9); color:#CBD5E1; font-size:11.5px; font-weight:800; cursor:pointer; white-space:nowrap; line-height:1;}
+.ptype-btn .pt-ico{display:inline-flex; align-items:center; justify-content:center; width:30px; height:20px; flex:0 0 auto;}
+.ptype-btn .pt-ico svg{width:100%; height:100%; display:block; filter:drop-shadow(0 1px 2px rgba(0,0,0,.5));}
+.ptype-btn:hover{border-color:#38BDF8;}
+.ptype-btn.active{background:linear-gradient(180deg,#38BDF8,#0EA5E9); color:#04121F; border-color:#7DD3FC; box-shadow:0 3px 10px rgba(56,189,248,.3);}
+.ptype-btn.active .pt-ico svg{filter:drop-shadow(0 1px 1px rgba(0,0,0,.35));}
+.pipe-tool-row{display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 0;}
+.pipe-tool-row .ptr-lbl{font-size:11.5px; font-weight:800; color:var(--muted,#94A3B8);}
+.pipe-label-seg{flex:0 1 auto; display:inline-flex; gap:4px; background:rgba(10,20,36,.9); border:1px solid var(--line,#1E3A5F); border-radius:10px; padding:3px;}
+.pipe-label-seg .seg-btn{flex:0 0 auto; padding:6px 10px; font-size:11.5px;}
+.pipe-legend{display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:8px 0 2px; padding:8px 10px; border-radius:11px; background:rgba(9,18,33,.9); border:1px solid rgba(56,189,248,.22);}
+.pipe-legend .pl-title{font-size:11px; font-weight:900; color:#7DD3FC; letter-spacing:.02em;}
+.pipe-legend .pl-item{display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:800; color:#CBD5E1; font-variant-numeric:tabular-nums;}
+.pipe-legend .pl-item b{display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 3px; border-radius:4px; background:#071021; border:1.5px solid #38BDF8; color:#FDE68A; font-size:11px; font-weight:900;}
+.pipe-legend .pl-note{flex:1 1 100%; font-size:10.5px; font-weight:700; color:#94A3B8;}
+.pipe-legend .pl-note em{font-style:normal; color:#60A5FA; font-weight:900;}
+@media (max-width:620px){
+  .ptype-btn{font-size:10.5px; padding:4px 7px 4px 5px;}
+  .ptype-btn .pt-ico{width:26px; height:18px;}
+  .pipe-label-seg .seg-btn{padding:5px 8px; font-size:10.5px;}
+  .pipe-legend{gap:5px 8px; padding:7px 8px;}
+  .pipe-legend .pl-item{font-size:10px;}
+}
+#sub-plan > .pipe-legend{margin:8px 0 0;}

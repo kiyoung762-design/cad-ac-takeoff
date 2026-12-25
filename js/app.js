@@ -2,12 +2,13 @@
    에어산출 PRO — 메인 앱 (다온소프트)
    도면 업로드(DWG→DXF) · 레이어/색상/선종류 매핑 · 자재 산출 · 견적 내보내기
    ===================================================================== */
-import { parseDxf, decodeDxfBuffer, flattenPrimitives } from './dxf.js?v=3';
-import { CadViewer } from './viewer.js?v=3';
-import * as TK from './takeoff.js?v=3';
-import * as DS from './design.js?v=3';
-import * as V3 from './v3.js?v=3';
-import * as SCH from './schematic.js?v=3';
+import { parseDxf, decodeDxfBuffer, flattenPrimitives } from './dxf.js?v=4';
+import { CadViewer } from './viewer.js?v=4';
+import * as TK from './takeoff.js?v=4';
+import * as DS from './design.js?v=4';
+import * as V3 from './v3.js?v=4';
+import * as SCH from './schematic.js?v=4';
+import { productMiniSvg } from './symbols.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -42,6 +43,8 @@ const RULE_INPUTS = {
 function freshDesign() {
   return {
     items: [], tool: 'pan', indoorType: '4way', indoorKw: 5.2, trunkDir: 'auto', undo: [], result: null, applied: false, selId: null,
+    /* v3.1 — 관경 표기 방식: 'cad' 현장 번호 태그(기본) | 'direct' Φ 직접 표기 */
+    labelMode: 'cad',
     /* v3.0 */
     subview: 'plan', oduLoc: 'roof', heights: { oduIdu: 0, iduIdu: 0 }, rules: V3.defaultRules(),
     rooms: [], roomSeq: 0, equipMeta: {}, schemSel: null
@@ -55,6 +58,7 @@ function designEnsure() {
   if (!Array.isArray(d.rooms)) d.rooms = [];
   if (!d.equipMeta) d.equipMeta = {};
   if (!d.oduLoc) d.oduLoc = 'roof';
+  if (d.labelMode !== 'direct' && d.labelMode !== 'cad') d.labelMode = 'cad';
   if (!DESIGN_SUBS.includes(d.subview)) d.subview = 'plan';
   return d;
 }
@@ -260,7 +264,7 @@ async function loadSample(name) {
   const s = SAMPLES[name]; if (!s) return;
   try {
     setStatus('load', `샘플 「${s.label}」 불러오는 중…`, '');
-    const res = await fetch('./samples/' + s.file + '?v=3');
+    const res = await fetch('./samples/' + s.file + '?v=4');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const text = await res.text();
     loadDxfText(text, { name: s.label + ' (샘플)', kind: 'sample' });
@@ -540,7 +544,7 @@ function renderQuoteSummary() {
   if (!tk) { box.innerHTML = '<div class="empty">도면을 불러오면 견적 총괄표가 표시됩니다.</div>'; return; }
   const t = tk.totals, eq = tk.equipment.qty, d = tk.derived;
   const eqRows = [
-    ['실내기 4WAY', eq.eq_indoor_4way], ['실내기 1WAY', eq.eq_indoor_1way], ['원형 카세트', eq.eq_indoor_round], ['덕트형', eq.eq_indoor_duct],
+    ['실내기 4WAY', eq.eq_indoor_4way], ['실내기 2WAY', eq.eq_indoor_2way], ['실내기 1WAY', eq.eq_indoor_1way], ['원형(360) 카세트', eq.eq_indoor_round], ['덕트형', eq.eq_indoor_duct],
     ['벽걸이형', eq.eq_indoor_wall], ['스탠드형', eq.eq_indoor_stand], ['실외기 (VRF)', eq.eq_outdoor], ['분기관 (Y관)', eq.eq_branch],
     ['유선 리모컨', eq.eq_remote], ['중앙제어기', eq.eq_central], ['드레인펌프', eq.eq_pump], ['환기장비 (ERV)', eq.eq_erv]
   ].filter(r => Number(r[1]) > 0);
@@ -684,6 +688,8 @@ function renderDesignUI() {
   if ($('designKw')) $('designKw').value = String(d.indoorKw);
   if ($('designTrunkDir')) $('designTrunkDir').value = d.trunkDir;
   if ($('designOduLoc')) $('designOduLoc').value = d.oduLoc || 'roof';
+  document.querySelectorAll('#pipeLabelSeg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === (d.labelMode || 'cad')));
+  document.querySelectorAll('#designTypeBar .ptype-btn').forEach(b => b.classList.toggle('active', d.tool === 'outdoor' ? b.dataset.type === 'odu' : (d.tool === 'indoor' && b.dataset.type === d.indoorType)));
   const hoEl = $('designHOduIdu'); if (hoEl && document.activeElement !== hoEl) hoEl.value = Number(d.heights && d.heights.oduIdu) || 0;
   const hiEl = $('designHIduIdu'); if (hiEl && document.activeElement !== hiEl) hiEl.value = Number(d.heights && d.heights.iduIdu) || 0;
   const hint = $('designHint');
@@ -1051,11 +1057,13 @@ function renderLoad() {
   const d = designEnsure();
   const body = $('loadBody'); if (!body) return;
   if (!d.rooms.length) {
-    body.innerHTML = '<tr><td colspan="10" class="empty">실이 없습니다 — [＋ 실 추가] 또는 [🪄 예시 실 4개 넣기]로 시작하세요.</td></tr>';
+    body.innerHTML = '<tr><td colspan="11" class="empty">실이 없습니다 — [＋ 실 추가] 또는 [🪄 예시 실 4개 넣기]로 시작하세요.</td></tr>';
     renderLoadSummary();
     return;
   }
   const useOpts = (cur) => V3.LOAD_USES.map(u => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${esc(u.label)}${u.id === 'custom' ? '' : ` (${u.wm2}W/㎡)`}</option>`).join('');
+  const typeOpts = (cur) => DS.INDOOR_TYPE_LIST.map(t => `<option value="${t.id}" ${t.id === cur ? 'selected' : ''}>${esc(t.label)}</option>`).join('');
+  const useOf = (r) => V3.LOAD_USES.find(u => u.id === r.use) || V3.LOAD_USES[0];
   body.innerHTML = d.rooms.map((r, i) => {
     const row = V3.computeRoomLoad(r);
     return `<tr data-ri="${i}">
@@ -1067,6 +1075,7 @@ function renderLoad() {
       <td class="r"><input type="number" data-rf="height" value="${r.height}" min="2" max="10" step="0.1" inputmode="decimal" aria-label="층고" /></td>
       <td class="r lr-hf">×${row.hf.toFixed(2)}</td>
       <td class="r lr-kw"><b>${row.kw.toFixed(2)}</b></td>
+      <td><select data-rf="type" aria-label="실내기 타입">${typeOpts(r.type || useOf(r).type)}</select></td>
       <td class="lr-rec">${row.units ? `${esc(row.typeLabel || '')} ${row.unitKw} kW × ${row.units}대` : '—'}</td>
       <td><button class="di-del" data-room-del="${i}" title="삭제">✕</button></td>
     </tr>`;
@@ -1342,12 +1351,12 @@ function xlsxData() {
   s1.push([]);
   s1.push(['■ 장비 대수 (실내기 ' + tk.equipment.indoorTotal + '대)']);
   s1.push(['구분', '항목', '수량', '단위']);
-  const eqDefs = [['eq_indoor_4way', '실내기 4WAY'], ['eq_indoor_1way', '실내기 1WAY'], ['eq_indoor_round', '원형 카세트'], ['eq_indoor_duct', '덕트형'], ['eq_indoor_wall', '벽걸이형'], ['eq_indoor_stand', '스탠드형'], ['eq_outdoor', '실외기 (VRF)'], ['eq_branch', '분기관 (Y관)'], ['eq_remote', '유선 리모컨'], ['eq_central', '중앙제어기'], ['eq_pump', '드레인펌프'], ['eq_erv', '환기장비 (ERV)']];
+  const eqDefs = [['eq_indoor_4way', '실내기 4WAY'], ['eq_indoor_2way', '실내기 2WAY'], ['eq_indoor_1way', '실내기 1WAY'], ['eq_indoor_round', '원형(360) 카세트'], ['eq_indoor_duct', '덕트형'], ['eq_indoor_wall', '벽걸이형'], ['eq_indoor_stand', '스탠드형'], ['eq_outdoor', '실외기 (VRF)'], ['eq_branch', '분기관 (Y관)'], ['eq_remote', '유선 리모컨'], ['eq_central', '중앙제어기'], ['eq_pump', '드레인펌프'], ['eq_erv', '환기장비 (ERV)']];
   for (const [id, label] of eqDefs) { if (Number(eq[id]) > 0) s1.push(['장비', label, Number(eq[id]), TK.ITEM_MAP[id].unit]); }
   s1.push([]);
   if (design && design.applied && design.result && !design.result.error) {
     const dr = design.result;
-    s1.push(['■ 자동 배관 설계 요약 (에어산출 PRO v3.0 · 종합 설계 워크플로우)']);
+    s1.push(['■ 자동 배관 설계 요약 (에어산출 PRO v3.1 · 종합 설계 워크플로우)']);
     s1.push(['항목', '값']);
     s1.push(['주배관 방향', dr.dir === 'h' ? '가로 주배관' : '세로 주배관']);
     s1.push(['실내기 총 냉방용량', `${dr.totalKw} kW (${dr.totalHP} HP 환산)`]);
@@ -1486,7 +1495,7 @@ function buildPrintSheet() {
     <tr><th>작성자</th><td>${esc(s.author || '-')}</td><th>도면 / 기준</th><td>${doc ? esc(doc.name) : '-'} / ${TK.modeLabel(state.mode)}</td></tr>
     <tr><th>메모</th><td colspan="3">${esc(s.memo || '-')}</td></tr></table>`;
   html += `<h2>1. 장비 및 물량 요약</h2><table><tr><th>구분</th><th>항목</th><th class="r">수량</th><th>단위</th></tr>`;
-  const eqDefs = [['eq_indoor_4way', '실내기 4WAY'], ['eq_indoor_1way', '실내기 1WAY'], ['eq_indoor_round', '원형 카세트'], ['eq_indoor_duct', '덕트형'], ['eq_indoor_wall', '벽걸이형'], ['eq_indoor_stand', '스탠드형'], ['eq_outdoor', '실외기 (VRF)'], ['eq_branch', '분기관 (Y관)'], ['eq_remote', '유선 리모컨'], ['eq_central', '중앙제어기'], ['eq_pump', '드레인펌프'], ['eq_erv', '환기장비 (ERV)']];
+  const eqDefs = [['eq_indoor_4way', '실내기 4WAY'], ['eq_indoor_2way', '실내기 2WAY'], ['eq_indoor_1way', '실내기 1WAY'], ['eq_indoor_round', '원형(360) 카세트'], ['eq_indoor_duct', '덕트형'], ['eq_indoor_wall', '벽걸이형'], ['eq_indoor_stand', '스탠드형'], ['eq_outdoor', '실외기 (VRF)'], ['eq_branch', '분기관 (Y관)'], ['eq_remote', '유선 리모컨'], ['eq_central', '중앙제어기'], ['eq_pump', '드레인펌프'], ['eq_erv', '환기장비 (ERV)']];
   for (const [id, label] of eqDefs) if (Number(eq[id]) > 0) html += `<tr><td>장비</td><td>${label}</td><td class="r">${TK.fmtNum(Number(eq[id]))}</td><td>${TK.ITEM_MAP[id].unit}</td></tr>`;
   html += `<tr><td>배관</td><td>냉매배관 (수직 보정 포함)</td><td class="r">${TK.fmtNum(d.refPipe, 1)}</td><td>m</td></tr>
     <tr><td>배관</td><td>드레인 (수직 보정 포함)</td><td class="r">${TK.fmtNum(d.drainPipe, 1)}</td><td>m</td></tr>
@@ -1525,15 +1534,17 @@ async function doReport() {
   try {
     toast('📑 종합 설계 보고서 준비 중… (계통도·배선도 이미지 생성)', 1600);
     const d = designEnsure();
-    let pipeImg = '', wireImg = '';
+    let pipeImg = '', wireImg = '', planImg = '';
     if (d.result && !d.result.error) {
       const meta = designMeta();
+      /* v3.1 — 화이트 탑뷰 제품 심볼·현장 CAD 표기가 반영된 평면 배치도 이미지 */
+      try { planImg = DS.renderDesignPng({ prims: doc.basePrims || doc.prims, design: d, result: d.result, meta }).toDataURL('image/png'); } catch (e) { planImg = ''; }
       const pSvg = SCH.buildPipingExportSVG(d, d.result, meta);
       pipeImg = await SCH.svgToPngDataUrl(pSvg, 1800, 1050);
       const wSvg = SCH.buildWiringExportSVG(d, d.result, meta);
       wireImg = await SCH.svgToPngDataUrl(wSvg, 1800, 1050);
     }
-    buildReportSheet(pipeImg, wireImg);
+    buildReportSheet(pipeImg, wireImg, planImg);
     const imgs = [...$('printSheet').querySelectorAll('img')];
     await Promise.all(imgs.map(im => (im.decode ? im.decode().catch(() => {}) : Promise.resolve())));
     await new Promise(res => setTimeout(res, 60));
@@ -1542,7 +1553,7 @@ async function doReport() {
   } catch (e) { toast('종합 설계 보고서 생성 실패: ' + e.message); }
 }
 
-function buildReportSheet(pipeImg, wireImg) {
+function buildReportSheet(pipeImg, wireImg, planImg) {
   const s = state.site || {}, t = tk.totals, dv = tk.derived, eq = tk.equipment.qty;
   const d = designEnsure();
   const r = d.result && !d.result.error ? d.result : null;
@@ -1575,7 +1586,7 @@ function buildReportSheet(pipeImg, wireImg) {
     ['유선 리모컨', r ? `${r.remoteCount}개` : '-'], ['추가 냉매', `${TK.fmtNum(chargeKg, 2)} kg`]
   ];
   h += `<div class="rpt-kpis">` + kpis.map(([k, v]) => `<div class="rk"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') + `</div>`;
-  h += `<div class="rpt-toc"><b>보고서 구성</b> ① 현장 개요·종합 판정 &nbsp; ② 장비 스케줄 &nbsp; ③ 배관 계통도 &nbsp; ④ 배선·제어 계통도 &nbsp; ⑤ 배관 규정 체크표 &nbsp; ⑥ 추가 냉매 계산서 &nbsp; ⑦ 견적 총괄표</div>`;
+  h += `<div class="rpt-toc"><b>보고서 구성</b> ① 현장 개요·종합 판정 &nbsp; ② 장비 스케줄 &nbsp; ③ 평면 배치도 &nbsp; ④ 배관 계통도 &nbsp; ⑤ 배선·제어 계통도 &nbsp; ⑥ 배관 규정 체크표 &nbsp; ⑦ 추가 냉매 계산서 &nbsp; ⑧ 견적 총괄표</div>`;
   h += `<div class="rpt-notice">⚠ ${esc(DS.DESIGN_NOTICE)}</div>`;
   h += `</section>`;
 
@@ -1604,13 +1615,18 @@ function buildReportSheet(pipeImg, wireImg) {
   } else h += `<div class="rpt-empty">장비 스케줄 없음 — 자동 배관 설계 실행 후 생성됩니다.</div>`;
   h += `</section>`;
 
-  /* ③ 배관 계통도 */
-  h += `<section class="rpt-sec rpt-break"><h2>③ 배관 계통도 (Piping Schematic)</h2>`;
+  /* ③ 평면 배치도 (v3.1 — 화이트 탑뷰 제품 심볼 · 현장 CAD 표기) */
+  h += `<section class="rpt-sec rpt-break"><h2>③ 평면 배치도 (Floor Plan · 제품 탑뷰)</h2>`;
+  h += planImg ? `<img class="rpt-img" src="${planImg}" alt="평면 배치도"/>` : `<div class="rpt-empty">평면 배치도 없음 — 자동 배관 설계 실행 후 생성됩니다.</div>`;
+  h += `<div class="rpt-small">화이트 탑뷰 제품 심볼(4WAY·2WAY·1WAY·원형(360)·덕트형·벽걸이·실외기 ODU) · ⬡ 육각 콜아웃(모델명/ID·HP·OAC-n) · 관경 번호 태그(1~6) + 매칭표 · 파랑 기류 화살표 · D:25A 드레인 규격 · Y자 분기관(Y1·Y2…)${d.labelMode === 'direct' ? ' · Φ 관경 직접 표기' : ''}</div></section>`;
+
+  /* ④ 배관 계통도 */
+  h += `<section class="rpt-sec rpt-break"><h2>④ 배관 계통도 (Piping Schematic)</h2>`;
   h += pipeImg ? `<img class="rpt-img" src="${pipeImg}" alt="배관 계통도"/>` : `<div class="rpt-empty">배관 계통도 없음 — 자동 배관 설계 실행 후 생성됩니다.</div>`;
   h += `<div class="rpt-small">각 선분의 라벨은 Φ액관/가스관 관경과 실제 구간 길이(m)를 나타냅니다. 입상 + 트렁크 + 가지배관 합계 = ${r ? (r.lengths.refTotal / 1000).toFixed(1) + ' m' : '-'}</div></section>`;
 
-  /* ④ 배선 계통도 */
-  h += `<section class="rpt-sec rpt-break"><h2>④ 배선·제어 계통도 (Wiring Schematic)</h2>`;
+  /* ⑤ 배선 계통도 */
+  h += `<section class="rpt-sec rpt-break"><h2>⑤ 배선·제어 계통도 (Wiring Schematic)</h2>`;
   h += wireImg ? `<img class="rpt-img" src="${wireImg}" alt="배선 제어 계통도"/>` : `<div class="rpt-empty">배선 계통도 없음 — 자동 배관 설계 실행 후 생성됩니다.</div>`;
   if (sp) {
     h += `<table class="rpt-tbl"><tr><th>구분</th><th>전원 / 선로</th><th>권장 전선 규격</th><th>추천 차단기 (참고)</th><th>비고</th></tr>
@@ -1622,8 +1638,8 @@ function buildReportSheet(pipeImg, wireImg) {
   }
   h += `<div class="rpt-small">⚠ ${esc(sp ? sp.note : '참고 규격 · 전기설비기술기준 현장 확인')} — 모든 전선·차단기 규격은 일반 VRF 참고치입니다.</div></section>`;
 
-  /* ⑤ 배관 규정 체크표 */
-  h += `<section class="rpt-sec rpt-break"><h2>⑤ 배관 규정 체크표 (System Check)</h2>`;
+  /* ⑥ 배관 규정 체크표 */
+  h += `<section class="rpt-sec rpt-break"><h2>⑥ 배관 규정 체크표 (System Check)</h2>`;
   if (chk.total) {
     h += `<table class="rpt-tbl"><tr><th>No</th><th>점검 항목</th><th class="r">측정값</th><th>기준</th><th>판정</th><th>가장 먼 ID / 비고</th><th>계산식 · 해결 가이드</th></tr>`;
     chk.list.forEach((c, i) => {
@@ -1636,8 +1652,8 @@ function buildReportSheet(pipeImg, wireImg) {
   } else h += `<div class="rpt-empty">규정 체크 결과 없음 — 자동 배관 설계 실행 후 8개 항목을 자동 판정합니다.</div>`;
   h += `</section>`;
 
-  /* ⑥ 추가 냉매 계산서 */
-  h += `<section class="rpt-sec"><h2>⑥ 추가 냉매 계산서 (Refrigerant Charge)</h2>`;
+  /* ⑦ 추가 냉매 계산서 */
+  h += `<section class="rpt-sec"><h2>⑦ 추가 냉매 계산서 (Refrigerant Charge)</h2>`;
   h += `<table class="rpt-tbl"><tr><th>관경</th><th class="r">기준 (g/m)</th><th class="r">비율 (%)</th><th class="r">계통도 액관 길이 (m)</th><th class="r">충전량 (g)</th></tr>`;
   let sumLen = 0;
   for (const row of state.charge.rows) {
@@ -1649,8 +1665,8 @@ function buildReportSheet(pipeImg, wireImg) {
   h += `<tr class="rv-total"><td colspan="3"><b>합계 (R-410A 추가 충전량)</b></td><td class="r"><b>${TK.fmtNum(sumLen, 1)} m</b></td><td class="r"><b>${TK.fmtNum(chargeKg, 2)} kg</b></td></tr></table>`;
   h += `<div class="rpt-small">관경별 액관 길이는 배관 계통도(입상 + 트렁크 + 가지배관) 구간에서 자동 집계된 값입니다. g/m 계수는 일반 VRF 참고치 — 제조사 매뉴얼 기준을 확인하세요. (계통도 액관 합계 ${agg.total.toFixed(1)} m)</div></section>`;
 
-  /* ⑦ 견적 총괄표 */
-  h += `<section class="rpt-sec rpt-break"><h2>⑦ 견적 총괄표</h2>`;
+  /* ⑧ 견적 총괄표 */
+  h += `<section class="rpt-sec rpt-break"><h2>⑧ 견적 총괄표</h2>`;
   h += `<table class="rpt-tbl"><tr><th>항목</th><th class="r">금액 (원)</th></tr>
     <tr><td>자재비 합계</td><td class="r">${w(t.mat)}</td></tr>
     <tr><td>노무비 합계</td><td class="r">${w(t.labor)}</td></tr>
@@ -1663,7 +1679,7 @@ function buildReportSheet(pipeImg, wireImg) {
   </table>`;
   h += `<div class="rpt-small">공종별 물량: 냉매배관 ${TK.fmtNum(dv.refPipe, 1)} m · 드레인 ${TK.fmtNum(dv.drainPipe, 1)} m · 전원 ${TK.fmtNum(dv.powerLen, 1)} m · 통신 ${TK.fmtNum(dv.commLen, 1)} m · 덕트 ${TK.fmtNum(dv.ductLen, 1)} m · 행거 ${TK.fmtNum(dv.hangerN)} 세트 · 받침대 ${TK.fmtNum(dv.standQty)}대 · 중장비 ${w(dv.heavyCost)}원 · 추가 냉매 ${TK.fmtNum(chargeKg, 2)} kg</div>`;
   h += `<div class="rpt-sign">위 설계·견적은 일반 VRF 공학 기준 1차 설계 참고용입니다. 최종 시공·발주 전 제조사 공식 설계 프로그램과 현장 실측·전기설비기술기준 확인 후 확정됩니다.</div>`;
-  h += `<div class="rpt-foot"><span>다온소프트 · DAONSOFT · 사업자등록번호 428-17-02859 · kiyoung762@gmail.com</span><span>에어산출 PRO v3.0 · 모든 도면은 브라우저 안에서만 처리 · GPL-3.0</span></div>`;
+  h += `<div class="rpt-foot"><span>다온소프트 · DAONSOFT · 사업자등록번호 428-17-02859 · kiyoung762@gmail.com</span><span>에어산출 PRO v3.1 · 모든 도면은 브라우저 안에서만 처리 · GPL-3.0</span></div>`;
   h += `</section>`;
   h += `</div>`;
   $('printSheet').innerHTML = h;
@@ -1920,6 +1936,7 @@ function bindEvents() {
       const i = Number(tr.dataset.ri); const d = designEnsure(); if (!d.rooms[i]) return;
       if (sel.dataset.rf === 'unit') { d.rooms[i].unit = sel.value; renderLoad(); }
       else if (sel.dataset.rf === 'use') { d.rooms[i].use = sel.value; renderLoad(); }
+      else if (sel.dataset.rf === 'type') { d.rooms[i].type = sel.value; renderLoad(); }
     });
     $('loadBody').addEventListener('click', (e) => {
       const del = e.target.closest('[data-room-del]'); if (!del) return;
@@ -1939,7 +1956,21 @@ function bindEvents() {
 
   // ── 자동 설계 도구 (v2.0) ──
   document.querySelectorAll('#designToolSeg .seg-btn').forEach(b => b.addEventListener('click', () => { const d = designEnsure(); d.tool = b.dataset.tool; renderDesignUI(); }));
-  $('designType').addEventListener('change', () => { designEnsure().indoorType = $('designType').value; });
+  $('designType').addEventListener('change', () => { designEnsure().indoorType = $('designType').value; renderDesignUI(); });
+  if ($('designTypeBar')) $('designTypeBar').addEventListener('click', (e) => {
+    const b = e.target.closest('.ptype-btn'); if (!b) return;
+    const d = designEnsure(); const tp = b.dataset.type;
+    if (tp === 'odu') { d.tool = 'outdoor'; }
+    else { d.tool = 'indoor'; d.indoorType = tp; }
+    renderDesignUI();
+  });
+  if ($('pipeLabelSeg')) $('pipeLabelSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn'); if (!b) return;
+    const d = designEnsure(); d.labelMode = b.dataset.mode === 'direct' ? 'direct' : 'cad';
+    if (viewer) viewer.draw();
+    renderDesignUI();
+    toast(d.labelMode === 'cad' ? '관경 표기: 현장 번호 태그 (CAD)' : '관경 표기: Φ 관경 직접 표기', 1400);
+  });
   $('designKw').addEventListener('change', () => { designEnsure().indoorKw = Number($('designKw').value); });
   $('designTrunkDir').addEventListener('change', () => {
     const d = designEnsure(); d.trunkDir = $('designTrunkDir').value;
@@ -2058,13 +2089,14 @@ function init() {
   renderStructural();
   renderDynamic();
   renderUnitUI();
+  document.querySelectorAll('.pt-ico[data-ico]').forEach(el => { el.innerHTML = productMiniSvg(el.dataset.ico, { cls: 'pt-svg' }); });
   $('viewerEmpty').hidden = false;
   applyDesignSubviewUI('plan');
   activateTab('upload');   // 뷰어 카드를 ① 도면·업로드 슬롯으로 이동
 
   // 디버그/검증용 핸들 (읽기 전용 상태 + 테스트 보조)
   window.__air = {
-    version: '3.0.0',
+    version: '3.1.0',
     getState() {
       return {
         ready: !!doc, mode: state.mode, tab: curTab,
@@ -2095,7 +2127,7 @@ function init() {
       const checks = V3.computeSystemChecks(d, r);
       const agg = (r && !r.error) ? V3.aggregateLiquidByDia(r) : null;
       return {
-        items: d.items.map(i => ({ ...i })), tool: d.tool, trunkDir: d.trunkDir, applied: d.applied, selId: d.selId,
+        items: d.items.map(i => ({ ...i })), tool: d.tool, indoorType: d.indoorType, trunkDir: d.trunkDir, applied: d.applied, selId: d.selId, labelMode: d.labelMode || 'cad',
         subview: d.subview, oduLoc: d.oduLoc, heights: { ...d.heights }, rules: { ...d.rules },
         equipMeta: JSON.parse(JSON.stringify(d.equipMeta || {})),
         rooms: d.rooms.map(x => ({ ...x })), loadSummary: V3.computeLoadSummary(d.rooms),

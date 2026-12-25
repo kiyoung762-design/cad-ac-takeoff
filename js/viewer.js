@@ -2,8 +2,8 @@
    에어산출 PRO — 인터랙티브 도면 뷰어 (Canvas 2D)
    줌 · 팬 · 전체맞춤 · 그리드 · 치수선 · 라벨 · 레이어/그룹 하이라이트 · 두 점 실측
    ===================================================================== */
-import { bulgeArc, ltStyle } from './dxf.js?v=3';
-import { drawDesign } from './design.js?v=3';
+import { bulgeArc, ltStyle } from './dxf.js?v=4';
+import { drawDesign } from './design.js?v=4';
 
 const BG = '#0B1220';
 const GRID = 'rgba(56,189,248,0.07)';
@@ -302,7 +302,8 @@ export class CadViewer {
     // 설계 오버레이 (자동 배관 설계)
     if (this.design) {
       const tf = { scale: S, sx, sy, w: this.w, h: this.h };
-      try { drawDesign(ctx, tf, this.design, this.designResult, { selId: this.selDesignId, minSymPx: 24, fontPx: 10.5, pillPx: 9 }); } catch (e) { /* 렌더 오류로 도면 표시가 막히지 않게 */ }
+      const narrow = this.w < 560;
+      try { drawDesign(ctx, tf, this.design, this.designResult, { selId: this.selDesignId, minSymPx: narrow ? 20 : 24, fontPx: narrow ? 8.4 : 10.5, pillPx: narrow ? 8 : 9 }); } catch (e) { /* 렌더 오류로 도면 표시가 막히지 않게 */ }
     }
 
     // 스케일 바

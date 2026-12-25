@@ -1,12 +1,21 @@
 /* =====================================================================
-   에어산출 PRO v3.0 — 계통도 / 배선도 자동 생성 (SVG · PNG)
+   에어산출 PRO v3.1 — 계통도 / 배선도 자동 생성 (SVG · PNG)
    · ② 배관 계통도 (Piping Schematic) : ODU → Y관 → IDU 트리 · 관경/구간길이 라벨
    · ③ 배선·제어 계통도 (Wiring Schematic) : 전원선(노랑 파선) · 통신선(자홍 일점쇄선)
    · 고해상도 PNG (2400×1400) · 보고서용 이미지 변환
    일반 VRF 공학 기준 1차 설계 참고용 — 제조사 공식 프로그램으로 반드시 검산하세요.
    ===================================================================== */
-import { INDOOR_TYPES, KW_PER_HP, pipeDia, DESIGN_NOTICE } from './design.js?v=3';
-import { riserLength, oduToIduLen, oduLocLabel } from './v3.js?v=3';
+import { INDOOR_TYPES, KW_PER_HP, pipeDia, DESIGN_NOTICE } from './design.js?v=4';
+import { riserLength, oduToIduLen, oduLocLabel } from './v3.js?v=4';
+import { productGlyphSvg, glyphAspect } from './symbols.js?v=4';
+
+/* 미니 제품 탑뷰 아이콘 박스 계산 (카드 높이·최대 폭에 맞춤) */
+function miniIconBox(type, maxH, maxW) {
+  const asp = glyphAspect(type || '4way');
+  let w = maxW, h = w / asp;
+  if (h > maxH) { h = maxH; w = h * asp; }
+  return { w: Math.max(8, w), h: Math.max(8, h) };
+}
 
 const FONT = "-apple-system, 'Malgun Gothic', 'Noto Sans KR', system-ui, sans-serif";
 const C = {
@@ -75,15 +84,16 @@ function pipingInner(design, result, opt, info) {
   const ratioCls = result.ratioClass === 'bad' ? 'bad' : result.ratioClass === 'warn' ? 'warn' : 'ok';
   const ratioCol = ratioCls === 'bad' ? '#FCA5A5' : ratioCls === 'warn' ? C.amber2 : '#6EE7B7';
   s += `<g class="sc-node" data-eq="ODU">`;
-  s += `<rect x="22" y="56" width="166" height="74" rx="12" fill="#1C160C" stroke="${C.amber}" stroke-width="1.8"/>`;
-  s += `<text x="34" y="76" font-size="11.5" font-weight="800" fill="${C.amber2}">ODU 실외기 · ${escXml(oduLocLabel(design && design.oduLoc))}</text>`;
-  s += `<text x="34" y="99" font-size="18" font-weight="900" fill="${C.amber2}">${odu.hp || '-'}HP · ${odu.kw || '-'}kW</text>`;
-  s += `<text x="34" y="119" font-size="10.5" font-weight="700" fill="${C.ink2}">3Ø 380V · 접속률 <tspan fill="${ratioCol}" font-weight="900">${ratioTxt}</tspan></text>`;
+  s += `<rect x="18" y="52" width="222" height="86" rx="12" fill="#1C160C" stroke="${C.amber}" stroke-width="1.8"/>`;
+  s += productGlyphSvg('odu', 27, 67, 64, 38);
+  s += `<text x="99" y="74" font-size="11.5" font-weight="800" fill="${C.amber2}">ODU 실외기 · ${escXml(oduLocLabel(design && design.oduLoc))}</text>`;
+  s += `<text x="99" y="96" font-size="17" font-weight="900" fill="${C.amber2}">${odu.hp || '-'}HP · ${odu.kw || '-'}kW</text>`;
+  s += `<text x="99" y="116" font-size="10.5" font-weight="700" fill="${C.ink2}">3Ø 380V · 접속률 <tspan fill="${ratioCol}" font-weight="900">${ratioTxt}</tspan></text>`;
   s += `</g>`;
 
   /* ── ODU → 트렁크 (입상) ── */
   const trunkEnd = n > 0 ? rowTop + (n - 1) * rowH + 30 : 150;
-  s += `<line x1="188" y1="${oduY}" x2="${trunkX}" y2="${oduY}" stroke="${C.sky}" stroke-width="2.6"/>`;
+  s += `<line x1="240" y1="${oduY}" x2="${trunkX}" y2="${oduY}" stroke="${C.sky}" stroke-width="2.6"/>`;
   s += `<text x="${trunkX + 8}" y="${oduY - 10}" font-size="11" font-weight="800" fill="${C.muted}">입상 ${diaLenTspans(model.riserDia.liq, model.riserDia.gas, model.riserLen)}</text>`;
   if (!compFs) s += `<text x="${trunkX + 8}" y="${oduY + 16}" font-size="10" font-weight="700" fill="${C.dim}">ODU → 메인 트렁크 · 총 ${n1(result.totalKw)} kW</text>`;
   s += `<line x1="${trunkX}" y1="${oduY}" x2="${trunkX}" y2="${trunkEnd}" stroke="${C.sky}" stroke-width="2.6"/>`;
@@ -116,9 +126,11 @@ function pipingInner(design, result, opt, info) {
     /* 분기관 (다이아몬드) 또는 직결 엘보 */
     if (yj) {
       s += `<g class="sc-node sc-y" data-eq="${escXml(yLabel)}">`;
-      s += `<path d="M ${trunkX} ${y - 10} L ${trunkX + 10} ${y} L ${trunkX} ${y + 10} L ${trunkX - 10} ${y} Z" fill="#0C4A6E" stroke="${C.sky2}" stroke-width="1.6"/>`;
-      s += `<circle cx="${trunkX}" cy="${y}" r="2.6" fill="${C.ink}"/>`;
-      s += `<text x="${trunkX + 14}" y="${y - 11}" font-size="11" font-weight="900" fill="${C.sky2}">${escXml(yLabel)}</text>`;
+      /* v3.1 — Y자/갈래 분기관 (Branch Joint) : 본관 → 가지관 갈래 형상 + 로즈 강조 */
+      s += `<path d="M ${trunkX - 9} ${y - 11} Q ${trunkX + 3} ${y - 6} ${trunkX + 15} ${y} Q ${trunkX + 3} ${y + 6} ${trunkX - 9} ${y + 11} Q ${trunkX - 5} ${y} ${trunkX - 9} ${y - 11} Z" fill="rgba(12,74,110,0.96)" stroke="${C.sky2}" stroke-width="1.6"/>`;
+      s += `<path d="M ${trunkX - 4} ${y} L ${trunkX + 12} ${y}" stroke="${C.rose}" stroke-width="1.8" stroke-linecap="round"/>`;
+      s += `<circle cx="${trunkX}" cy="${y}" r="2.4" fill="#FDE68A"/>`;
+      s += `<text x="${trunkX + 17}" y="${y - 12}" font-size="11" font-weight="900" fill="${C.sky2}">${escXml(yLabel)}</text>`;
       s += `</g>`;
     } else {
       s += `<circle cx="${trunkX}" cy="${y}" r="4.2" fill="${C.sky2}"/>`;
@@ -129,16 +141,20 @@ function pipingInner(design, result, opt, info) {
     /* IDU 카드 */
     const room = roomOf(design, b);
     const cy = y - cardH / 2;
+    const ib = miniIconBox(b.type, Math.max(14, cardH - 12), 66);
+    const icoX = cardX + 10, icoY = y - ib.h / 2;
+    const textX = icoX + ib.w + 10;
     s += `<g class="sc-node sc-idu" data-eq="IDU-${b.planIdx}">`;
     s += `<rect x="${cardX}" y="${cy.toFixed(1)}" width="${cardW}" height="${cardH}" rx="10" fill="${C.panel}" stroke="${C.line2}" stroke-width="1.3"/>`;
+    s += productGlyphSvg(b.type, icoX, icoY, ib.w, ib.h);
     if (compFs) {
-      s += `<text x="${cardX + 12}" y="${(y + 4.5).toFixed(1)}" font-size="11" font-weight="900" fill="${C.ink}">IDU-${b.planIdx} · ${escXml(t.short)}</text>`;
-      s += `<text x="${cardX + 190}" y="${(y + 4.5).toFixed(1)}" font-size="10.5" font-weight="800" fill="${C.ink2}">${escXml(room)}</text>`;
+      s += `<text x="${textX}" y="${(y + 4.5).toFixed(1)}" font-size="11" font-weight="900" fill="${C.ink}">IDU-${b.planIdx} · ${escXml(t.short)}</text>`;
+      s += `<text x="${cardX + 198}" y="${(y + 4.5).toFixed(1)}" font-size="10.5" font-weight="800" fill="${C.ink2}">${escXml(room)}</text>`;
       s += `<text x="${cardX + cardW - 12}" y="${(y + 4.5).toFixed(1)}" text-anchor="end" font-size="10.5" font-weight="900" fill="${C.amber2}">${b.kw} kW · ${n1(b.kw / KW_PER_HP)} HP</text>`;
     } else {
-      s += `<text x="${cardX + 14}" y="${(cy + cardH * 0.42).toFixed(1)}" font-size="13.5" font-weight="900" fill="${C.ink}">IDU-${b.planIdx} <tspan fill="${C.sky2}" font-size="11.5" font-weight="800">· ${escXml(t.label)}</tspan></text>`;
+      s += `<text x="${textX}" y="${(cy + cardH * 0.42).toFixed(1)}" font-size="13.5" font-weight="900" fill="${C.ink}">IDU-${b.planIdx} <tspan fill="${C.sky2}" font-size="11.5" font-weight="800">· ${escXml(t.label)}</tspan></text>`;
       s += `<text x="${cardX + cardW - 14}" y="${(cy + cardH * 0.42).toFixed(1)}" text-anchor="end" font-size="12.5" font-weight="900" fill="${C.amber2}">${b.kw} kW · ${n1(b.kw / KW_PER_HP)} HP</text>`;
-      s += `<text x="${cardX + 14}" y="${(cy + cardH * 0.78).toFixed(1)}" font-size="11.5" font-weight="700" fill="${C.ink2}">${escXml(room)}${modelOf(design, b.id) ? ` · ${escXml(modelOf(design, b.id))}` : ''}</text>`;
+      s += `<text x="${textX}" y="${(cy + cardH * 0.78).toFixed(1)}" font-size="11.5" font-weight="700" fill="${C.ink2}">${escXml(room)}${modelOf(design, b.id) ? ` · ${escXml(modelOf(design, b.id))}` : ''}</text>`;
       s += `<text x="${cardX + cardW - 14}" y="${(cy + cardH * 0.78).toFixed(1)}" text-anchor="end" font-size="10.5" font-weight="700" fill="${C.muted}">액관 Φ${b.dia.liq} / 가스 Φ${b.dia.gas} · 가지 ${n1(b.len / 1000)} m</text>`;
     }
     s += `</g>`;
@@ -181,14 +197,14 @@ function pipingInner(design, result, opt, info) {
     s += `<line x1="22" y1="${ly - 14}" x2="1038" y2="${ly - 14}" stroke="${C.line}" stroke-width="1"/>`;
     const items = [
       ['line', C.sky, '냉매 배관 (Φ액/가스)', 26],
-      ['dia', C.sky2, 'Y관 분기관', 212],
-      ['box', C.sky2, '실내기 IDU (타입·kW·HP)', 372],
+      ['dia', C.sky2, 'Y자 분기관 (Y1·Y2…)', 212],
+      ['box', C.sky2, '실내기 IDU (탑뷰 아이콘·타입·kW·HP)', 372],
       ['box', C.amber, '실외기 ODU (HP·접속률)', 640],
       ['txt', '', '라벨: Φ관경·구간길이(m)', 876]
     ];
     for (const [kind, col, label, x] of items) {
       if (kind === 'line') { s += `<line x1="${x}" y1="${ly}" x2="${x + 30}" y2="${ly}" stroke="${col}" stroke-width="2.6"/>`; s += `<text x="${x + 38}" y="${ly + 4}" font-size="11" font-weight="800" fill="${C.ink2}">${escXml(label)}</text>`; }
-      else if (kind === 'dia') { s += `<path d="M ${x + 11} ${ly - 8} L ${x + 19} ${ly} L ${x + 11} ${ly + 8} L ${x + 3} ${ly} Z" fill="#0C4A6E" stroke="${col}" stroke-width="1.5"/><text x="${x + 27}" y="${ly + 4}" font-size="11" font-weight="800" fill="${C.ink2}">${escXml(label)}</text>`; }
+      else if (kind === 'dia') { s += `<path d="M ${x + 4} ${ly - 8} Q ${x + 12} ${ly - 5} ${x + 21} ${ly} Q ${x + 12} ${ly + 5} ${x + 4} ${ly + 8} Q ${x + 7} ${ly} ${x + 4} ${ly - 8} Z" fill="rgba(12,74,110,0.95)" stroke="${col}" stroke-width="1.5"/><path d="M ${x + 7} ${ly} L ${x + 18} ${ly}" stroke="${C.rose}" stroke-width="1.6" stroke-linecap="round"/><text x="${x + 27}" y="${ly + 4}" font-size="11" font-weight="800" fill="${C.ink2}">${escXml(label)}</text>`; }
       else if (kind === 'box') { s += `<rect x="${x}" y="${ly - 7}" width="26" height="14" rx="3" fill="${C.panel}" stroke="${col}" stroke-width="1.5"/><text x="${x + 34}" y="${ly + 4}" font-size="11" font-weight="800" fill="${C.ink2}">${escXml(label)}</text>`; }
       else { s += `<text x="${x}" y="${ly + 4}" font-size="10.5" font-weight="800" fill="${C.muted}">${escXml(label)}</text>`; }
     }
@@ -220,7 +236,7 @@ export function buildPipingSchematic(design, result, meta = {}) {
     `<rect width="1060" height="820" rx="14" fill="url(#scbg)"/>` +
     `<g font-family="${FONT}">` +
     `<text x="26" y="30" font-size="19" font-weight="900" fill="${C.ink}">배관 계통도 <tspan fill="${C.sky2}" font-size="12.5" font-weight="800">PIPING SCHEMATIC</tspan></text>` +
-    `<text x="26" y="48" font-size="10.5" font-weight="700" fill="${C.muted}">에어산출 PRO v3.0 · 일반 VRF 공학 기준 1차 설계 참고용${meta.siteName ? ' · ' + escXml(meta.siteName) : ''}</text>` +
+    `<text x="26" y="48" font-size="10.5" font-weight="700" fill="${C.muted}">에어산출 PRO v3.1 · 일반 VRF 공학 기준 1차 설계 참고용${meta.siteName ? ' · ' + escXml(meta.siteName) : ''}</text>` +
     `<rect x="884" y="12" width="152" height="26" rx="13" fill="rgba(52,211,153,0.12)" stroke="rgba(52,211,153,0.5)" stroke-width="1"/>` +
     `<text x="960" y="30" text-anchor="middle" font-size="11" font-weight="900" fill="#6EE7B7">${badge}</text>` +
     inner + `</g></svg>`;
@@ -244,11 +260,11 @@ export function buildPipingExportSVG(design, result, meta = {}) {
     `<line x1="24" y1="652" x2="1176" y2="652" stroke="${C.line}" stroke-width="1"/>` +
     `<g font-size="10.5" font-weight="800" fill="${C.ink2}">` +
     `<line x1="26" y1="668" x2="56" y2="668" stroke="${C.sky}" stroke-width="2.4"/><text x="62" y="672">냉매 배관 (Φ액관/가스관)</text>` +
-    `<path d="M 236 660 L 244 668 L 236 676 L 228 668 Z" fill="#0C4A6E" stroke="${C.sky2}" stroke-width="1.4"/><text x="252" y="672">Y관 분기관</text>` +
+    `<path d="M 226 660 Q 236 664 246 668 Q 236 672 226 676 Q 230 668 226 660 Z" fill="rgba(12,74,110,0.95)" stroke="${C.sky2}" stroke-width="1.4"/><path d="M 230 668 L 243 668" stroke="${C.rose}" stroke-width="1.5" stroke-linecap="round"/><text x="252" y="672">Y자 분기관 (Y1·Y2…)</text>` +
     `<rect x="336" y="661" width="24" height="13" rx="3" fill="${C.panel}" stroke="${C.sky2}"/><text x="366" y="672">실내기 IDU</text>` +
     `<rect x="446" y="661" width="24" height="13" rx="3" fill="#1C160C" stroke="${C.amber}"/><text x="476" y="672">실외기 ODU</text>` +
     `<text x="572" y="672">라벨: Φ관경 · 실제 구간 길이(m)</text>` +
-    `<text x="1176" y="672" text-anchor="end" fill="${C.muted}">에어산출 PRO v3.0</text></g>` +
+    `<text x="1176" y="672" text-anchor="end" fill="${C.muted}">에어산출 PRO v3.1</text></g>` +
     `<text x="24" y="690" font-size="10" font-weight="700" fill="${C.muted}">⚠ ${escXml(DESIGN_NOTICE)}</text>` +
     `</g></svg>`;
 }
@@ -303,7 +319,8 @@ function wiringInner(design, result, specs, opt) {
   s += `<text x="36" y="119" font-size="10" font-weight="700" fill="${C.muted}">메인 차단기 · ELB</text>`;
 
   /* ODU */
-  s += box(24, 226, 172, 100, '#1C160C', C.amber, 12, 1.8);
+  s += box(24, 226, 200, 100, '#1C160C', C.amber, 12, 1.8);
+  s += productGlyphSvg('odu', 158, 234, 56, 30);
   s += `<text x="36" y="248" font-size="13.5" font-weight="900" fill="${C.amber2}">ODU 실외기</text>`;
   s += `<text x="36" y="268" font-size="15" font-weight="900" fill="${C.ink}">${specs.hp || '-'}HP · ${n1(specs.totalKw)} kW</text>`;
   s += `<text x="36" y="287" font-size="10.5" font-weight="800" fill="${C.amber2}">3Ø 380V · ${specs.breaker}AT / ELB</text>`;
@@ -342,7 +359,7 @@ function wiringInner(design, result, specs, opt) {
   /* ── 통신/제어선 (자홍 일점쇄선) ── */
   s += `<g stroke="${C.magenta}" stroke-width="2" fill="none" stroke-dasharray="10 4 2 4" stroke-linecap="round">`;
   if (n > 0) {
-    s += `<path d="M196 262 L258 262 L258 60 L720 60 L720 ${top}"/>`;            // ODU → IDU-1
+    s += `<path d="M224 262 L258 262 L258 60 L720 60 L720 ${top}"/>`;            // ODU → IDU-1
     for (let i = 0; i < n - 1; i++) s += `<path d="M720 ${(top + i * rowH + cardH).toFixed(1)} L720 ${(top + (i + 1) * rowH).toFixed(1)}"/>`;
     if (specs.central) s += `<path d="M196 487 L232 487 L232 682 L720 682 L720 ${(top + (n - 1) * rowH + cardH).toFixed(1)}"/>`;
     for (let i = 0; i < n; i++) s += `<path d="M${cardX + cardW} ${cY(i).toFixed(1)} L1012 ${cY(i).toFixed(1)}" stroke-width="1.4" stroke-dasharray="6 3"/>`;
@@ -359,15 +376,19 @@ function wiringInner(design, result, specs, opt) {
     const b = branchById[it.id];
     const m = (design && design.equipMeta && design.equipMeta[it.id]) || {};
     const room = m.room || `실 ${i + 1}`;
+    const ib = miniIconBox(it.type, Math.max(12, cardH - 10), 54);
+    const icoX = cardX + 8, icoY = cy - ib.h / 2;
+    const textX = icoX + ib.w + 8;
     s += `<g class="wr-idu" data-eq="IDU-${i + 1}">`;
     s += box(cardX, cyTop, cardW, cardH, C.panel, C.line2, 9, 1.2);
+    s += productGlyphSvg(it.type, icoX, icoY, ib.w, ib.h);
     if (compFs) {
-      s += `<text x="${cardX + 10}" y="${(cy + 4).toFixed(1)}" font-size="10.5" font-weight="900" fill="${C.ink}">IDU-${i + 1} · ${escXml(t.short)}</text>`;
+      s += `<text x="${textX}" y="${(cy + 4).toFixed(1)}" font-size="10.5" font-weight="900" fill="${C.ink}">IDU-${i + 1} · ${escXml(t.short)}</text>`;
       s += `<text x="${cardX + cardW - 10}" y="${(cy + 4).toFixed(1)}" text-anchor="end" font-size="10" font-weight="800" fill="${C.amber2}">${it.kw}kW · ${specs.iduPower}</text>`;
     } else {
-      s += `<text x="${cardX + 12}" y="${(cy - 3).toFixed(1)}" font-size="12.5" font-weight="900" fill="${C.ink}">IDU-${i + 1} <tspan fill="${C.sky2}" font-size="10.5" font-weight="800">· ${escXml(t.label)}</tspan></text>`;
+      s += `<text x="${textX}" y="${(cy - 3).toFixed(1)}" font-size="12.5" font-weight="900" fill="${C.ink}">IDU-${i + 1} <tspan fill="${C.sky2}" font-size="10.5" font-weight="800">· ${escXml(t.label)}</tspan></text>`;
       s += `<text x="${cardX + cardW - 12}" y="${(cy - 3).toFixed(1)}" text-anchor="end" font-size="11" font-weight="900" fill="${C.amber2}">${it.kw} kW · ${specs.iduPower}</text>`;
-      s += `<text x="${cardX + 12}" y="${(cy + 12).toFixed(1)}" font-size="10.5" font-weight="700" fill="${C.ink2}">${escXml(room)}${b ? ` · Φ${b.dia.liq}/${b.dia.gas}` : ''}</text>`;
+      s += `<text x="${textX}" y="${(cy + 12).toFixed(1)}" font-size="10.5" font-weight="700" fill="${C.ink2}">${escXml(room)}${b ? ` · Φ${b.dia.liq}/${b.dia.gas}` : ''}</text>`;
     }
     s += `</g>`;
     /* 유선 리모컨 */
@@ -401,7 +422,7 @@ export function buildWiringSchematic(design, result, meta = {}) {
     `<rect width="1060" height="820" rx="14" fill="url(#scbg)"/>` +
     `<g font-family="${FONT}">` +
     `<text x="26" y="30" font-size="19" font-weight="900" fill="${C.ink}">배선 · 제어 계통도 <tspan fill="${C.sky2}" font-size="12.5" font-weight="800">WIRING SCHEMATIC</tspan></text>` +
-    `<text x="26" y="48" font-size="10.5" font-weight="700" fill="${C.muted}">에어산출 PRO v3.0 · 참고 규격 · 전기설비기술기준 현장 확인${meta.siteName ? ' · ' + escXml(meta.siteName) : ''}</text>` +
+    `<text x="26" y="48" font-size="10.5" font-weight="700" fill="${C.muted}">에어산출 PRO v3.1 · 참고 규격 · 전기설비기술기준 현장 확인${meta.siteName ? ' · ' + escXml(meta.siteName) : ''}</text>` +
     `<rect x="836" y="12" width="200" height="26" rx="13" fill="rgba(232,121,249,0.10)" stroke="rgba(232,121,249,0.45)" stroke-width="1"/>` +
     `<text x="936" y="30" text-anchor="middle" font-size="10.5" font-weight="900" fill="#F5D0FE">ODU ${specs.breaker}AT/ELB · 분기 ${specs.groups}회로</text>` +
     inner + `</g></svg>`;
@@ -428,7 +449,7 @@ export function buildWiringExportSVG(design, result, meta = {}) {
     `<line x1="136" y1="668" x2="166" y2="668" stroke="${C.magenta}" stroke-width="2.2" stroke-dasharray="10 4 2 4"/><text x="172" y="672">통신/제어선 (데이지체인)</text>` +
     `<text x="360" y="672">RC 유선 리모컨 (실내기별 1개)</text>` +
     `<text x="600" y="672">중앙제어기 1식 (실내기 4대 이상 권장)</text>` +
-    `<text x="1176" y="672" text-anchor="end" fill="${C.muted}">에어산출 PRO v3.0</text></g>` +
+    `<text x="1176" y="672" text-anchor="end" fill="${C.muted}">에어산출 PRO v3.1</text></g>` +
     `<text x="24" y="690" font-size="10" font-weight="700" fill="${C.muted}">⚠ 모든 전선·차단기 규격은 참고치입니다 · ${escXml(specs.note)}</text>` +
     `</g></svg>`;
 }
