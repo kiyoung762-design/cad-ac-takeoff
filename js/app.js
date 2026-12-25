@@ -1347,7 +1347,7 @@ function xlsxData() {
   s1.push([]);
   if (design && design.applied && design.result && !design.result.error) {
     const dr = design.result;
-    s1.push(['■ 자동 배관 설계 요약 (에어산출 PRO v2.0 · 자동 설계 모드)']);
+    s1.push(['■ 자동 배관 설계 요약 (에어산출 PRO v3.0 · 종합 설계 워크플로우)']);
     s1.push(['항목', '값']);
     s1.push(['주배관 방향', dr.dir === 'h' ? '가로 주배관' : '세로 주배관']);
     s1.push(['실내기 총 냉방용량', `${dr.totalKw} kW (${dr.totalHP} HP 환산)`]);
