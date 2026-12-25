@@ -2,8 +2,8 @@
    에어산출 PRO — 인터랙티브 도면 뷰어 (Canvas 2D)
    줌 · 팬 · 전체맞춤 · 그리드 · 치수선 · 라벨 · 레이어/그룹 하이라이트 · 두 점 실측
    ===================================================================== */
-import { bulgeArc, ltStyle } from './dxf.js?v=4';
-import { drawDesign } from './design.js?v=4';
+import { bulgeArc, ltStyle } from './dxf.js?v=5';
+import { drawDesign } from './design.js?v=5';
 
 const BG = '#0B1220';
 const GRID = 'rgba(56,189,248,0.07)';
@@ -41,6 +41,8 @@ export class CadViewer {
     this.designResult = null;     // computeRouting 결과
     this.designMode = false;      // 설계 탭에서 원본 도면 가라앉춤
     this.selDesignId = null;
+    this.overlayMode = 'ac';      // v4.0 — 'ac' | 'vent' | 'sleeve' | 'none'
+    this.overlayDraw = null;      // v4.0 — vent/sleeve 캔버스 오버레이 콜백
     this.pointers = new Map();
     this._pinch = null;
     this._dragging = false;
@@ -179,6 +181,7 @@ export class CadViewer {
   setDesign(design, result) { this.design = design || null; this.designResult = result || null; this.draw(); }
   setDesignMode(on) { this.designMode = !!on; this.draw(); }
   setDesignSel(id) { this.selDesignId = id || null; this.draw(); }
+  setOverlayMode(m) { this.overlayMode = m || 'ac'; this.draw(); }
 
   primKey(p) {
     if (this.mode === 'color') return 'C:' + p.ck;
@@ -299,11 +302,16 @@ export class CadViewer {
       ctx.restore();
     }
 
-    // 설계 오버레이 (자동 배관 설계)
+    // 설계 오버레이 (자동 배관 설계 · v4.0 환기/슬리브)
     if (this.design) {
       const tf = { scale: S, sx, sy, w: this.w, h: this.h };
       const narrow = this.w < 560;
-      try { drawDesign(ctx, tf, this.design, this.designResult, { selId: this.selDesignId, minSymPx: narrow ? 20 : 24, fontPx: narrow ? 8.4 : 10.5, pillPx: narrow ? 8 : 9 }); } catch (e) { /* 렌더 오류로 도면 표시가 막히지 않게 */ }
+      if (this.overlayMode === 'ac') {
+        try { drawDesign(ctx, tf, this.design, this.designResult, { selId: this.selDesignId, minSymPx: narrow ? 20 : 24, fontPx: narrow ? 8.4 : 10.5, pillPx: narrow ? 8 : 9 }); } catch (e) { /* 렌더 오류로 도면 표시가 막히지 않게 */ }
+      }
+      if (this.overlayDraw) {
+        try { this.overlayDraw(ctx, tf, this, { narrow, fontPx: narrow ? 8.4 : 10.5 }); } catch (e) { /* */ }
+      }
     }
 
     // 스케일 바

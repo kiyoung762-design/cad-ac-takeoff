@@ -1,14 +1,22 @@
 {
-  "name": "에어산출 PRO — 시스템에어컨 DWG·DXF 자재 산출",
+  "name": "에어산출 PRO — 시스템에어컨·환기 DWG·DXF 자재 산출",
   "short_name": "에어산출 PRO",
-  "description": "DWG·DXF 도면을 브라우저 안에서 변환·분석해 시스템에어컨 자재 물량과 견적을 산출합니다.",
+  "description": "DWG·DXF 도면을 브라우저 안에서 변환·분석해 시스템에어컨과 환기(전열교환기 ERV)·슬리브 물량과 견적을 산출합니다.",
   "lang": "ko",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0B1220",
   "theme_color": "#0B1220",
   "icons": [
-    { "src": "./assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png" }
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
   ]
 }

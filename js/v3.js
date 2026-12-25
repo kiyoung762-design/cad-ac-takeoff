@@ -6,8 +6,8 @@
    · 계통도 구간별 액관 관경 × 길이 자동 집계 (추가 냉매 정밀 계산 연동)
    모든 기준값은 일반 VRF 공학 기준 참고치이며 사용자가 직접 수정할 수 있습니다.
    ===================================================================== */
-import { KW_PER_HP, KW_PRESETS, INDOOR_TYPES, pipeDia, DESIGN_NOTICE } from './design.js?v=4';
-import { ITEM_MAP } from './takeoff.js?v=4';
+import { KW_PER_HP, KW_PRESETS, INDOOR_TYPES, pipeDia, DESIGN_NOTICE } from './design.js?v=5';
+import { ITEM_MAP } from './takeoff.js?v=5';
 
 export const V3_NOTICE = DESIGN_NOTICE;
 

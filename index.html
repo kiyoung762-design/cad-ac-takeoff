@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<title>에어산출 PRO — 시스템에어컨 DWG·DXF 자재 산출 (다온소프트)</title>
-<meta name="description" content="DWG·DXF 도면을 올리면 브라우저 안에서 바로 변환·분석해 시스템에어컨 냉매배관·드레인·전원·통신 물량과 견적을 산출합니다. 레이어가 없어도 색상별·선종류별로 묶어 산출." />
+<title>에어산출 PRO — 시스템에어컨·환기 DWG·DXF 자재 산출 (다온소프트)</title>
+<meta name="description" content="DWG·DXF 도면을 올리면 브라우저 안에서 바로 변환·분석해 시스템에어컨·환기(전열교환기) 냉매배관·덕트·슬리브 물량과 견적을 산출합니다. 레이어가 없어도 색상별·선종류별로 묶어 산출." />
 <meta name="theme-color" content="#0B1220" />
 <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="./assets/icon-192.png" />
-<link rel="stylesheet" href="./css/app.css?v=4" />
+<link rel="stylesheet" href="./css/app.css?v=5" />
 </head>
 <body>
 
@@ -17,7 +17,7 @@
     <img src="./assets/icon.svg" alt="" class="brand-logo" width="38" height="38" />
     <div class="brand-text">
       <h1>에어산출 <em>PRO</em></h1>
-      <p>시스템에어컨 DWG·DXF 자재 산출 · 다온소프트</p>
+      <p>시스템에어컨·환기 DWG·DXF 자재 산출 · 다온소프트</p>
     </div>
   </div>
   <div class="header-spacer"></div>
@@ -57,7 +57,7 @@
       <div class="dz-icon">📐</div>
       <div class="dz-title">CAD 파일을 여기로 끌어다 놓거나 <u>눌러서 선택</u></div>
       <div class="dz-sub">.DWG <b>→ DXF 자동 변환</b> · .DXF 직접 해석 · 파일은 브라우저 밖으로 나가지 않습니다</div>
-      <input type="file" id="fileInput" accept=".dwg,.dxf,.DWG,.DXF" hidden />
+      <input type="file" id="fileInput" accept=".dwg,.dxf,.DWG,.DXF" multiple hidden />
     </div>
     <div class="sample-row">
       <span class="sample-label">내장 샘플</span>
@@ -66,10 +66,19 @@
       <button class="btn ghost sm" data-sample="color_layer0" id="btnSample3">🎨 레이어 0 · 색상 구분</button>
       <button class="btn ghost sm" data-sample="office_blank" id="btnSample4">🏗️ 빈 오피스 건축도면 (설계용)</button>
     </div>
+    <div class="sample-row">
+      <span class="sample-label">외부참조</span>
+      <button class="btn ghost sm" id="btnDirPick">📁 폴더 통째로 추가 (XREF 감지)</button>
+      <button class="btn ghost sm" id="btnMultiPick">📄 여러 파일 추가</button>
+      <input type="file" id="dirInput" accept=".dwg,.dxf" webkitdirectory directory multiple hidden />
+      <input type="file" id="multiInput" accept=".dwg,.dxf" multiple hidden />
+    </div>
     <div class="status-row" id="fileStatus">
       <span class="st-dot idle" id="stDot"></span><span id="stText">아직 불러온 도면이 없습니다. 샘플을 누르거나 파일을 올려 주세요.</span>
     </div>
     <div class="status-detail" id="fileDetail"></div>
+    <div id="xrefBanner" class="xref-banner" hidden></div>
+    <div id="multiFileBox" class="multi-box" hidden></div>
     <div class="engine-row">
       <span class="engine-chip" id="engineStatus">⚙ 변환 엔진 (libredwg WASM): 대기 중</span>
       <button class="btn accent sm" id="btnDxf" hidden>⬇ 변환된 .DXF 다운로드</button>
@@ -123,12 +132,16 @@
   <div class="card design-subnav">
     <div class="seg design-subseg" id="designSubSeg" role="tablist" aria-label="설계 워크플로우 단계">
       <button class="seg-btn active" data-sub="plan"><span class="full">① 평면 배치</span><span class="short">① 평면</span></button>
-      <button class="seg-btn" data-sub="schematic"><span class="full">② 계통도</span><span class="short">② 계통도</span></button>
+      <button class="seg-btn" data-sub="schematic"><span class="full">② 계통도</span><span class="short">② 계통</span></button>
       <button class="seg-btn" data-sub="wiring"><span class="full">③ 배선·제어</span><span class="short">③ 배선</span></button>
       <button class="seg-btn" data-sub="check"><span class="full">④ 규정 체크</span><span class="short">④ 규정</span></button>
       <button class="seg-btn" data-sub="load"><span class="full">⑤ 부하·장비</span><span class="short">⑤ 부하</span></button>
+      <button class="seg-btn" data-sub="vent"><span class="full">⑥ 환기·ERV</span><span class="short">⑥ 환기</span></button>
+      <button class="seg-btn" data-sub="sleeve"><span class="full">⑦ 슬리브</span><span class="short">⑦ 슬리브</span></button>
+      <button class="seg-btn" data-sub="iso3d"><span class="full">⑧ 3D 조감도</span><span class="short">⑧ 3D</span></button>
+      <button class="seg-btn" data-sub="details"><span class="full">⑨ 상세도</span><span class="short">⑨ 상세</span></button>
     </div>
-    <div class="design-flow-hint" id="designFlowHint">⑤ 부하·장비(부하 계산) → ① 평면 배치 → ② 계통도 → ③ 배선·제어 → ④ 규정 체크 → 냉매·부자재 → 종합 설계 보고서</div>
+    <div class="design-flow-hint" id="designFlowHint">⑤ 부하·장비 → ① 평면 배치 → ⑥ 환기·ERV → ⑦ 슬리브 → ⑧ 3D → ⑨ 상세도 → ② 계통도 → ③ 배선·제어 → ④ 규정 체크 → 내보내기</div>
   </div>
 
   <!-- ① 평면 배치 -->
@@ -339,6 +352,150 @@
       <p class="hint">실명·모델명은 직접 입력해 편집할 수 있고 계통도·보고서·엑셀에 그대로 반영됩니다. 참고 단가는 현재 단가표(자재+노무) 기준입니다.</p>
     </div>
   </div>
+
+  <!-- ⑥ 환기 · ERV -->
+  <div class="subpane" id="sub-vent">
+    <div class="card design-head">
+      <h3>🌬 ⑥ 환기(전열교환기·ERV) 설계 <small>실별 필요 풍량 → ERV 용량·대수 추천 · 4라인 직교 덕트 자동 라우팅</small></h3>
+      <div class="notice-badge">① [🪄 환기 예시 배치] 또는 도면을 눌러 <b>ERV 본체 · 급기(SA) · 환기(RA) 디퓨저 · 외기(OA)/배기(EA) 루버</b>를 배치 → ② 실별 필요 환기 풍량(CMH)과 ERV 추천 용량이 자동 계산 → ③ [환기 평면 PNG] 저장 + 자재 산출 자동 반영. <span class="muted">(「빈 오피스 건축도면」 샘플과 궁합)</span></div>
+      <div class="design-tool-row">
+        <div class="seg design-seg" id="ventToolSeg" role="tablist" aria-label="환기 배치 도구">
+          <button class="seg-btn active" data-vtool="pan">✥ 이동/팬</button>
+          <button class="seg-btn" data-vtool="erv">🌬 ERV 본체</button>
+          <button class="seg-btn" data-vtool="sa">◉ 급기(SA)</button>
+          <button class="seg-btn" data-vtool="ra">◉ 환기(RA)</button>
+          <button class="seg-btn" data-vtool="oa">▤ 외기(OA)</button>
+          <button class="seg-btn" data-vtool="ea">▤ 배기(EA)</button>
+          <button class="seg-btn" data-vtool="delete">🗑 삭제</button>
+        </div>
+      </div>
+      <div class="row-actions">
+        <button class="btn accent sm" id="btnVentExample">🪄 환기 예시 배치</button>
+        <button class="btn primary sm" id="btnVentRecalc">⚙ 환기 계산 실행</button>
+        <button class="btn ghost sm" id="btnVentClear">전체 초기화</button>
+      </div>
+      <div class="design-opt-row">
+        <label>ERV 모델 (추천/변경)
+          <select id="ventErvModel" aria-label="ERV 모델"><option value="">자동 추천</option></select>
+        </label>
+        <label>자재 산출 반영
+          <select id="ventMergeSel">
+            <option value="1">에어컨 산출과 합산</option>
+            <option value="0">환기만 분리 (합산 안 함)</option>
+          </select>
+        </label>
+      </div>
+      <div class="design-hint" id="ventHint">도면 없음 — ① 도면·업로드 탭에서 「🏗️ 빈 오피스 건축도면 (설계용)」 샘플을 불러오세요.</div>
+    </div>
+
+    <div id="viewerSlotVent" class="viewer-slot"></div>
+
+    <div class="card">
+      <h3>📊 환기 풍량 계산 결과 <small id="ventResultSub">아직 계산 전</small></h3>
+      <div id="ventSummary" class="design-summary"><div class="empty">환기 장비를 배치하면 실별 풍량·ERV 추천·덕트 라인이 계산됩니다.</div></div>
+      <div class="table-wrap">
+        <table class="vent-table">
+          <thead><tr><th>실명</th><th class="r">면적(㎡)</th><th>용도 (참고 기준)</th><th class="r">인원</th><th class="r">필요 풍량(CMH)</th><th class="r">급기(SA)</th><th class="r">환기(RA)</th></tr></thead>
+          <tbody id="ventRoomBody"></tbody>
+        </table>
+      </div>
+      <h4>라인별 덕트 경로</h4>
+      <div class="table-wrap">
+        <table class="vent-table vent-route-table">
+          <thead><tr><th>라인</th><th>경로</th><th class="r">풍량 (CMH)</th><th>덕트 참고 규격</th><th class="r">길이 (m)</th></tr></thead>
+          <tbody id="ventRouteBody"></tbody>
+        </table>
+      </div>
+      <div class="row-actions">
+        <button class="btn primary sm" id="btnVentPng">🖼️ 환기 평면 PNG (2400×1400)</button>
+      </div>
+      <div class="warn-note">⚠ 환기 풍량·모델·덕트 규격은 실별 면적·용도·인원 기준 <b>참고치</b>입니다. 실제 설계는 실내공기질 관리법·제조사 승인도·현장 덕트 경로 검토가 필요합니다.</div>
+    </div>
+
+    <div class="card">
+      <h3>🧰 배치된 환기 장비 <small id="ventListSub"></small></h3>
+      <div id="ventList" class="design-list"></div>
+    </div>
+  </div>
+
+  <!-- ⑦ 슬리브 -->
+  <div class="subpane" id="sub-sleeve">
+    <div class="card design-head">
+      <h3>🕳 ⑦ 층 슬리브 도면 · 표준 단면도 <small>냉매·드레인 입상 PS + ERV OA/EA 벽체 관통 자동 추출 · 수동 추가/이동/삭제</small></h3>
+      <div class="notice-badge">① [🪄 슬리브 자동 추출] → ① 평면 배치(ODU 입상 PS)와 ⑥ 환기 배치(OA/EA 루버)에서 <b>슬리브 위치를 자동 생성</b> → ② 도면을 눌러 수동 추가·이동·삭제, 일람표에서 규격·용도 수정 → ③ 코어타공·방화실링 자동 집계가 <b>자재 산출</b>에 반영됩니다.</div>
+      <div class="design-tool-row">
+        <div class="seg design-seg" id="sleeveToolSeg" role="tablist" aria-label="슬리브 도구">
+          <button class="seg-btn active" data-stool="pan">✥ 이동/팬</button>
+          <button class="seg-btn" data-stool="add">＋ 슬리브 추가</button>
+          <button class="seg-btn" data-stool="move">✥ 이동</button>
+          <button class="seg-btn" data-stool="delete">🗑 삭제</button>
+        </div>
+      </div>
+      <div class="row-actions">
+        <button class="btn accent sm" id="btnSleeveAuto">🪄 슬리브 자동 추출</button>
+        <button class="btn ghost sm" id="btnSleeveClear">전체 초기화</button>
+      </div>
+      <div class="design-hint" id="sleeveHint">도면 없음 — ① 도면·업로드 탭에서 「🏗️ 빈 오피스 건축도면 (설계용)」 샘플을 불러오세요.</div>
+    </div>
+    <div id="viewerSlotSleeve" class="viewer-slot"></div>
+    <div class="card">
+      <h3>📋 슬리브 일람표 <small id="sleeveSub"></small></h3>
+      <div id="sleeveSummary" class="design-summary"></div>
+      <div class="table-wrap">
+        <table class="sleeve-table">
+          <thead><tr><th>번호</th><th>구분</th><th>용도</th><th>참고 규격</th><th class="r">X (m)</th><th class="r">Y (m)</th><th></th></tr></thead>
+          <tbody id="sleeveBody"></tbody>
+        </table>
+      </div>
+      <div class="row-actions"><button class="btn primary sm" id="btnSleevePng">🖼️ 슬리브 도면 PNG 저장</button></div>
+      <div class="warn-note">⚠ 슬리브 구경·코어타공·방화실링은 구조·소방 기준과 현장 여건 확인 후 확정하세요. (방화 구획 관통부는 내화충전 구조 인증 제품 사용)</div>
+    </div>
+    <div class="card">
+      <h3>📐 슬리브 표준 단면도 2종 <small>벡터 SVG · 참고 치수</small></h3>
+      <div class="section-grid" id="sleeveSections"></div>
+    </div>
+  </div>
+
+  <!-- ⑧ 3D 조감도 -->
+  <div class="subpane" id="sub-iso3d">
+    <div class="card">
+      <h3>🧊 ⑧ 3D 입체 조감도 <small>고객 제안서용 · 무로고 화이트 인포그래픽</small></h3>
+      <div class="notice-badge">평면·에어컨 배관·환기 덕트 배치를 <b>등각투영(Isometric) 3D</b>로 세워 올립니다. 회전·확대와 레이어(에어컨/환기) 토글로 원하는 각도를 잡고 <b>3D 조감도 PNG(2400×1500)</b>로 저장하세요.</div>
+      <div class="iso-ctrl-row">
+        <label>회전 <input type="range" id="isoYaw" min="-180" max="180" step="5" value="35" /></label>
+        <label>확대 <input type="range" id="isoZoom" min="0.6" max="1.8" step="0.05" value="1" /></label>
+        <div class="seg" id="isoThemeSeg">
+          <button class="seg-btn active" data-theme="white">화이트 제안서용</button>
+          <button class="seg-btn" data-theme="dark">다크</button>
+        </div>
+        <label class="chk-inline"><input type="checkbox" id="isoAcOn" checked /> 에어컨 표시</label>
+        <label class="chk-inline"><input type="checkbox" id="isoVentOn" checked /> 환기 표시</label>
+      </div>
+      <div id="isoWrap" class="iso-wrap"></div>
+      <div class="row-actions">
+        <button class="btn primary sm" id="btnIsoPng">🖼️ 3D 조감도 PNG 저장 (2400×1500)</button>
+      </div>
+      <div class="warn-note">⚠ 3D 조감도는 배치·경로를 이해하기 쉽게 표현한 <b>참고용 개념도</b>입니다. 실제 시공 상세·천장 은폐 높이는 현장 실측과 제조사 승인도로 확인하세요.</div>
+    </div>
+  </div>
+
+  <!-- ⑨ 상세도 -->
+  <div class="subpane" id="sub-details">
+    <div class="card">
+      <h3>📘 ⑨ 표준 설치 상세도 · CAD 도곽 <small>벡터 SVG 4종 · 참고 치수 · 제조사 승인도 확인 고지</small></h3>
+      <div class="grid4">
+        <label>회사명<input id="tbCompany" type="text" placeholder="다온소프트" /></label>
+        <label>설계자<input id="tbDesigner" type="text" placeholder="작성자" /></label>
+        <label>축척<input id="tbScale" type="text" placeholder="1:30" /></label>
+        <label>도면번호 접두<input id="tbPrefix" type="text" placeholder="M" /></label>
+      </div>
+      <div class="row-actions">
+        <button class="btn primary sm" id="btnDetailsPng">🖼️ 상세도 시트 PNG 저장 (2400×1600)</button>
+      </div>
+      <div class="warn-note">⚠ 모든 치수는 일반 참고 치수입니다. 실제 타공·행거·이격 치수는 <b>제조사 승인도</b>와 현장 실측으로 확인 후 시공하세요.</div>
+    </div>
+    <div id="detailsWrap" class="details-wrap"></div>
+  </div>
 </section>
 
 <!-- ══════════════ 3. 레이어 매핑 ══════════════ -->
@@ -484,6 +641,7 @@
       <label>고객명<input id="siteCustomer" type="text" /></label>
       <label>작성자<input id="siteAuthor" type="text" /></label>
       <label>작성일<input id="siteDate" type="date" /></label>
+      <label>회사명 (도곽) <input id="siteCompany" type="text" placeholder="다온소프트" /></label>
     </div>
     <label class="full">메모<textarea id="siteMemo" rows="2" placeholder="현장 조건, 특이사항..."></textarea></label>
     <div class="grid2">
@@ -508,6 +666,29 @@
     <div class="row-actions"><button class="btn ghost sm" id="btnResetPrices">↺ 기본 참고 단가로 되돌리기</button></div>
   </div>
 
+  <div class="card exec-card" id="execCard">
+    <h3>🧮 내부 실행원가 · 수익성 <small>고객 비공개 — 고객용 견적서·보고서·엑셀에 절대 포함되지 않습니다</small></h3>
+    <p class="hint">품목별 실행 매입률을 적용해 <b>실행 원가 · 예상 순이익 · 마진율</b>을 실시간 계산합니다. 항목별 실행 단가를 직접 덮어쓸 수 있고(빈값 = 위 실행율 자동 적용), 입력값은 이 기기에 자동 저장됩니다.</p>
+    <div class="grid3">
+      <label>자재 매입률 (%)<input type="number" id="execMatRate" min="0" max="200" step="1" inputmode="decimal" /></label>
+      <label>외주 노무율 (%)<input type="number" id="execLaborRate" min="0" max="200" step="1" inputmode="decimal" /></label>
+      <label>경비·중장비 실비율 (%)<input type="number" id="execExpenseRate" min="0" max="200" step="1" inputmode="decimal" /></label>
+    </div>
+    <div id="execSummary" class="exec-summary"></div>
+    <div class="table-wrap">
+      <table class="exec-table">
+        <thead><tr><th>구분</th><th>품명</th><th>규격</th><th class="r">수량</th><th class="r">견적 단가</th><th class="r">실행 단가 (자재 / 노무 · 덮어쓰기)</th><th class="r">견적 금액</th><th class="r">실행 원가</th><th class="r">마진액</th><th class="r">마진율</th></tr></thead>
+        <tbody id="execBody"></tbody>
+      </table>
+    </div>
+    <div class="row-actions">
+      <button class="btn ghost sm" id="btnExecReset">↺ 기본 실행율로 되돌리기</button>
+      <button class="btn accent sm" id="btnExecXlsx">📊 내부용 실행내역서 .xlsx</button>
+      <button class="btn ghost sm" id="btnExecPrint">🖨 내부용 실행내역서 인쇄/PDF</button>
+    </div>
+    <div class="warn-note">⚠ 내부 열람용 — 고객 제출용 .xlsx(5시트)와 종합 설계 보고서 PDF에는 실행 원가·마진·순이익이 <b>포함되지 않습니다</b>. 실행 단가를 비우면 위 매입률이 자동 적용됩니다.</div>
+  </div>
+
   <div class="card export-card">
     <h3>📤 내보내기</h3>
     <div class="export-grid">
@@ -517,7 +698,7 @@
       <button class="btn ghost" id="btnPrint">🖨 A4 인쇄 / PDF 저장</button>
       <button class="btn accent" id="btnDxf2" hidden>⬇ 변환된 .DXF 다운로드</button>
     </div>
-    <p class="hint">엑셀 파일은 <b>견적요약 · 자재산출내역 · 도면원본측정 · 장비리스트 · 배관규정체크</b> 5개 시트로 저장됩니다. <b>종합 설계 보고서</b>는 표지·장비 스케줄·평면 배치도·배관 계통도·배선 계통도·규정 체크표·냉매 계산서·견적 총괄을 A4로 인쇄/PDF 저장합니다.</p>
+    <p class="hint">엑셀 파일은 <b>견적요약 · 자재산출내역 · 도면원본측정 · 장비리스트 · 배관규정체크</b> 5개 시트로 저장됩니다(고객용 — 실행원가·마진 미포함). <b>종합 설계 보고서</b>는 표지·장비 스케줄·평면 배치도·환기(ERV)·슬리브 &amp; 단면도·3D 조감도·배관 계통도·배선 계통도·규정 체크표·표준 설치 상세도·냉매 계산서·견적 총괄을 도곽과 함께 A4로 인쇄/PDF 저장합니다. 내부 실행원가는 위 <b>내부용 실행내역서</b>로만 별도 다운로드하세요.</p>
   </div>
 </section>
 
@@ -591,11 +772,12 @@
     <div class="modal-body">
       <ol class="help-steps">
         <li><b>도면·업로드</b> — .DWG를 올리면 브라우저 안에서 DXF로 자동 변환해 산출합니다. 변환된 .DXF도 내려받을 수 있습니다. .DXF는 바로 해석합니다. 내장 샘플 4종(설계용 빈 오피스 건축도면 포함).</li>
-        <li><b>✨ 자동 설계 (v3.1 종합 설계 워크플로우 · 5서브뷰)</b> — ① <b>평면 배치</b>(v3.1): 화이트 탑뷰 제품 심볼(4WAY·2WAY·1WAY·원형(360)·덕트형·벽걸이·실외기)을 클릭 배치하고 [자동 배관 설계 실행] → 직교 트렁크-브랜치 배관·Y관·관경·추천 실외기·접속률. 실외기 위치(옥상/지상/실외기실)와 ODU–IDU · IDU–IDU 수직 고저차를 입력합니다. ② <b>계통도</b>: ODU → Y관 → IDU 트리와 구간별 관경·길이(m)를 자동 생성(클릭 시 상세, PNG 2400×1400 저장). ③ <b>배선·제어</b>: 통신 데이지체인·중앙제어기·유선리모컨·전원선(3Ø 380V / 1Ø 220V) 계통도와 참고 전선·차단기 규격표. ④ <b>규정 체크</b>: 접속률·최대 대수·총 연장·최장 실배관·등가길이·첫 분기관 이후·ODU–IDU·IDU–IDU 고저차 8항목을 실시간 합격/주의/초과 판정(기준값 직접 수정). ⑤ <b>부하·장비</b>: 실별 면적·용도·층고로 필요 냉방부하(kW)와 추천 실내기를 계산해 평면 배치에 적용, 편집 가능한 장비 스케줄(모델명 입력).</li>
-        <li><b>⚡ 산출·견적 반영</b> — 설계 반영 시 설계 레이어가 매핑·산출·냉매에 추가되고, <b>냉매·부자재 탭</b>의 [설계 계통도 구간별 관경×길이 자동 불러오기]로 관경별 액관 길이와 추가 냉매 충전량(kg)이 정밀 계산됩니다. 실외기 받침대·중장비도 여기서 조정합니다.</li>
+        <li><b>✨ 자동 설계 (v4.0 종합 설계 워크플로우 · 9서브뷰)</b> — ① <b>평면 배치</b>: 화이트 탑뷰 제품 심볼(4WAY·2WAY·1WAY·원형(360)·덕트형·벽걸이·실외기)을 클릭 배치하고 [자동 배관 설계 실행] → 직교 트렁크-브랜치 배관·Y관·관경·추천 실외기·접속률(실외기 위치·고저차 입력, PNG·DXF 저장). ② <b>계통도</b>: ODU → Y관 → IDU 트리와 구간별 관경·길이(m). ③ <b>배선·제어</b>: 통신 데이지체인·중앙제어기·유선리모컨·전원선(3Ø 380V / 1Ø 220V) 계통도와 전선·차단기 참고 규격표. ④ <b>규정 체크</b>: 접속률·최대 대수·총 연장·최장 실배관·등가길이·첫 분기관 이후·ODU–IDU·IDU–IDU 고저차 8항목 합격/주의/초과 판정. ⑤ <b>부하·장비</b>: 실별 필요 냉방부하(kW)와 추천 실내기, 편집 가능한 장비 스케줄. ⑥ <b>환기·ERV</b>: [🪄 환기 예시 배치]로 전열교환기(150~1000 CMH 참고)·급기(SA)·환기(RA) 디퓨저·외기(OA)/배기(EA) 루버를 배치하면 실별 면적·용도·인원 기반 필요 환기 풍량(CMH)을 자동 계산하고 OA·EA·SA·RA 4라인 직교 덕트·직경을 자동 라우팅합니다. 환기 평면 PNG(2400×1400) 저장 + ERV·디퓨저·스파이럴/플렉시블 덕트·웨더후드 루버·행거를 자재 산출에 합산(합산/분리 토글). ⑦ <b>슬리브</b>: ODU 냉매·드레인 입상 PS와 환기 OA/EA 벽체 관통 위치를 자동 추출, 수동 추가/이동/삭제 및 일람표 편집(번호·구분·용도·규격·X/Y m), 코어타공·방화실링 자동 집계 → 자재 산출 연동, 벡터 SVG 슬리브 표준 단면도 2종(슬래브 관통 / 벽체 관통), 슬리브 도면 PNG 저장. ⑧ <b>3D 조감도</b>: 평면 벽체와 장비·냉매 배관(블루)·환기 덕트(민트 SA/OA · 오렌지 RA/EA)를 등각투영 3D로 표현, 회전·확대·레이어 토글·화이트/다크 배경, 3D 조감도 PNG(2400×1500) 저장. ⑨ <b>상세도</b>: 4WAY · 2WAY/1WAY · 실외기(ODU) · 전열교환기(ERV) 표준 설치 상세도 4종(참고 치수) + 우측 세로형 CAD 도곽(공사명·회사명·설계자·축척·작성일·도면명·도면번호·개정란), 상세도 시트 PNG(2400×1600) 저장.</li>
+        <li><b>⚡ 산출·견적 반영</b> — 설계 반영 시 설계 레이어가 매핑·산출·냉매에 추가되고, 환기·슬리브 자재는 자동으로 산출·견적에 합산됩니다(환기만 분리 토글 가능). <b>냉매·부자재 탭</b>의 [설계 계통도 구간별 관경×길이 자동 불러오기]로 관경별 액관 길이와 추가 냉매 충전량(kg)이 정밀 계산됩니다. 실외기 받침대·중장비도 여기서 조정합니다.</li>
         <li><b>레이어 매핑</b> — 레이어 이름(또는 <b>색상별 · 선종류별</b>)로 묶인 그룹을 냉매배관 / 드레인 / 전원 / 통신 / 덕트 / 제외 중 어디인지 지정합니다. 행을 누르면 도면에서 강조됩니다.</li>
         <li><b>자재 산출</b> — 실내기 수직 입상 · 할증률 · 지지 간격을 바꾸면 물량이 즉시 다시 계산됩니다.</li>
-        <li><b>내역·내보내기</b> — 엑셀(.xlsx · <b>5시트</b>: 견적요약·자재산출내역·도면원본측정·장비리스트·배관규정체크) / CSV / A4 인쇄(PDF), 그리고 <b>📑 종합 설계 보고서</b>(표지·장비 스케줄·평면 배치도·배관 계통도·배선 계통도·규정 체크표·냉매 계산서·견적 총괄)를 A4로 인쇄/PDF 저장합니다.</li>
+        <li><b>내역·내보내기</b> — 고객 제출용 엑셀(.xlsx · <b>5시트</b>: 견적요약·자재산출내역·도면원본측정·장비리스트·배관규정체크) / CSV / A4 인쇄(PDF), 그리고 <b>📑 종합 설계 보고서</b>(도곽 포함 12개 섹션)를 A4로 인쇄/PDF 저장합니다. <b>고객용 문서에는 실행원가·마진·순이익이 포함되지 않습니다.</b> 내부 실행원가·순이익·마진율은 견적 탭의 <b>🧮 내부 실행원가 · 수익성</b> 카드에서 관리하고 <b>내부용 실행내역서 .xlsx</b>(수익요약·항목별견적vs실행) 또는 인쇄/PDF로만 별도 출력합니다.</li>
+        <li><b>도면·업로드 (외부참조)</b> — [📁 폴더 통째로 추가 (XREF 감지)]로 여러 DXF/DWG를 올리면 파일 목록·메인 후보 추천·외부참조(XREF) 감지 안내를 표시합니다. 브라우저 변환기 한계로 DWG 간 자동 결합(Bind)은 지원하지 않으니 CAD에서 BIND(결합)된 파일로 저장하거나 대표 도면을 선택해 주세요.</li>
       </ol>
       <p class="muted">※ 기본 단가는 <b>참고 단가</b>입니다. 실제 매입가·노무비를 입력해 주세요. 모든 계산은 이 브라우저 안에서만 이루어지며 도면은 외부로 전송되지 않습니다. 입력값은 이 기기의 브라우저 저장소(localStorage)에 자동 저장됩니다.</p>
     </div>
@@ -608,6 +790,6 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="./vendor/xlsx.full.min.js"></script>
-<script type="module" src="./js/app.js?v=4"></script>
+<script type="module" src="./js/app.js?v=5"></script>
 </body>
 </html>

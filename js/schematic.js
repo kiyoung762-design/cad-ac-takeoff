@@ -5,9 +5,9 @@
    · 고해상도 PNG (2400×1400) · 보고서용 이미지 변환
    일반 VRF 공학 기준 1차 설계 참고용 — 제조사 공식 프로그램으로 반드시 검산하세요.
    ===================================================================== */
-import { INDOOR_TYPES, KW_PER_HP, pipeDia, DESIGN_NOTICE } from './design.js?v=4';
-import { riserLength, oduToIduLen, oduLocLabel } from './v3.js?v=4';
-import { productGlyphSvg, glyphAspect } from './symbols.js?v=4';
+import { INDOOR_TYPES, KW_PER_HP, pipeDia, DESIGN_NOTICE } from './design.js?v=5';
+import { riserLength, oduToIduLen, oduLocLabel } from './v3.js?v=5';
+import { productGlyphSvg, glyphAspect } from './symbols.js?v=5';
 
 /* 미니 제품 탑뷰 아이콘 박스 계산 (카드 높이·최대 폭에 맞춤) */
 function miniIconBox(type, maxH, maxW) {

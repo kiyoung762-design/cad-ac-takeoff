@@ -2,13 +2,18 @@
    에어산출 PRO — 메인 앱 (다온소프트)
    도면 업로드(DWG→DXF) · 레이어/색상/선종류 매핑 · 자재 산출 · 견적 내보내기
    ===================================================================== */
-import { parseDxf, decodeDxfBuffer, flattenPrimitives } from './dxf.js?v=4';
-import { CadViewer } from './viewer.js?v=4';
-import * as TK from './takeoff.js?v=4';
-import * as DS from './design.js?v=4';
-import * as V3 from './v3.js?v=4';
-import * as SCH from './schematic.js?v=4';
-import { productMiniSvg } from './symbols.js?v=4';
+import { parseDxf, decodeDxfBuffer, flattenPrimitives } from './dxf.js?v=5';
+import { CadViewer } from './viewer.js?v=5';
+import * as TK from './takeoff.js?v=5';
+import * as DS from './design.js?v=5';
+import * as V3 from './v3.js?v=5';
+import * as SCH from './schematic.js?v=5';
+import { productMiniSvg } from './symbols.js?v=5';
+import * as VENT from './vent.js?v=5';
+import * as SLEEVE from './sleeve.js?v=5';
+import * as ISO from './iso3d.js?v=5';
+import * as DET from './details.js?v=5';
+import * as EX from './exec.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,7 +38,9 @@ let saveTimer = null;
 let design = null;       // v2.0/v3.0 자동 설계 상태
 let curTab = 'upload';
 let schemInfo = {};      // v3.0 배관 계통도 상세 정보 (data-eq → detail)
-const DESIGN_SUBS = ['plan', 'schematic', 'wiring', 'check', 'load'];
+let multiFiles = [];      // v4.0 — 폴더/다중 파일 목록 (XREF 감지)
+let lastMultiMeta = { ignored: 0 };
+const DESIGN_SUBS = ['plan', 'schematic', 'wiring', 'check', 'load', 'vent', 'sleeve', 'iso3d', 'details'];
 const RULE_INPUTS = {
   ruleRatioMin: 'ratioMin', ruleRatioMax: 'ratioMax', ruleTotalPipe: 'totalPipe', ruleMaxActual: 'maxActual',
   ruleMaxEquiv: 'maxEquiv', ruleY1ToIdu: 'y1ToIdu', ruleOduIdu: 'oduIduHeight', ruleIduIdu: 'iduIduHeight',
@@ -47,7 +54,11 @@ function freshDesign() {
     labelMode: 'cad',
     /* v3.0 */
     subview: 'plan', oduLoc: 'roof', heights: { oduIdu: 0, iduIdu: 0 }, rules: V3.defaultRules(),
-    rooms: [], roomSeq: 0, equipMeta: {}, schemSel: null
+    rooms: [], roomSeq: 0, equipMeta: {}, schemSel: null,
+    /* v4.0 — 환기(ERV) · 슬리브 · 3D 조감도 */
+    vent: { items: [], tool: 'pan', kind: 'sa', rooms: [], ervModel: null, merged: true, selId: null, result: null },
+    sleeves: SLEEVE.freshSleeveState(),
+    iso3d: ISO.defaultIsoOpt()
   };
 }
 function designEnsure() {
@@ -60,6 +71,19 @@ function designEnsure() {
   if (!d.oduLoc) d.oduLoc = 'roof';
   if (d.labelMode !== 'direct' && d.labelMode !== 'cad') d.labelMode = 'cad';
   if (!DESIGN_SUBS.includes(d.subview)) d.subview = 'plan';
+  /* v4.0 */
+  if (!d.vent || typeof d.vent !== 'object') d.vent = { items: [], tool: 'pan', kind: 'sa', rooms: [], ervModel: null, merged: true, selId: null, result: null };
+  const v = d.vent;
+  if (!Array.isArray(v.items)) v.items = [];
+  if (!Array.isArray(v.rooms)) v.rooms = [];
+  if (!v.tool) v.tool = 'pan';
+  if (v.merged === undefined) v.merged = true;
+  if (v.ervModel === undefined) v.ervModel = null;
+  if (!d.sleeves || typeof d.sleeves !== 'object') d.sleeves = SLEEVE.freshSleeveState();
+  if (!Array.isArray(d.sleeves.items)) d.sleeves.items = [];
+  if (!d.sleeves.tool) d.sleeves.tool = 'pan';
+  if (!d.iso3d) d.iso3d = ISO.defaultIsoOpt();
+  d.iso3d = { ...ISO.defaultIsoOpt(), ...d.iso3d };
   return d;
 }
 
@@ -69,7 +93,10 @@ function freshState() {
     mode: 'layer', assign: {}, blockAssign: {},
     settings: TK.defaultSettings(), prices: TK.defaultPrices(),
     site: TK.defaultSite(), charge: TK.defaultCharge(),
-    viewer: { grid: true, dims: true, labels: true }
+    viewer: { grid: true, dims: true, labels: true },
+    /* v4.0 — 내부 실행원가 · CAD 도곽 정보 */
+    exec: EX.defaultExec(),
+    tb: { company: '다온소프트', designer: '', scale: '1:30', prefix: 'M' }
   };
 }
 function loadState() {
@@ -87,7 +114,9 @@ function loadState() {
       prices: { ...base.prices, ...(s.prices || {}) },
       site: { ...base.site, ...(s.site || {}) },
       charge: s.charge && Array.isArray(s.charge.rows) && s.charge.rows.length ? { rows: base.charge.rows.map((r, i) => ({ ...r, ...(s.charge.rows[i] || {}) })), pricePerKg: s.charge.pricePerKg || 25000 } : base.charge,
-      viewer: { ...base.viewer, ...(s.viewer || {}) }
+      viewer: { ...base.viewer, ...(s.viewer || {}) },
+      exec: EX.normalizeExec(s.exec),
+      tb: { ...base.tb, ...(s.tb || {}) }
     };
     if (!['layer', 'color', 'linetype'].includes(st.mode)) st.mode = 'layer';
     for (const k in st.prices) { if (!TK.ITEM_MAP[k]) delete st.prices[k]; }
@@ -120,6 +149,7 @@ function activateTab(name) {
   if (pane && design) pane.classList.toggle('tool-pan', design.tool === 'pan');
   if (name === 'design') applyDesignSubviewUI(designEnsure().subview);
   syncViewerForTab();
+  if (name === 'quote') renderExecUI();
   $('main').scrollTop = 0;
   requestAnimationFrame(() => { try { viewer.resize(); viewer.draw(); } catch (e) { /* */ } });
 }
@@ -151,6 +181,7 @@ function syncViewerForTab() {
     viewer.prims = doc.basePrims || doc.prims;
     viewer.designMode = true;
     const d = designEnsure();
+    viewer.overlayMode = d.subview === 'vent' ? 'vent' : d.subview === 'sleeve' ? 'sleeve' : 'ac';
     viewer.design = d; viewer.designResult = d.result; viewer.selDesignId = d.selId;
     viewer.bbox = designViewBBox();
     const key = doc.name + '|' + doc.baseParsed.entities.length + '|' + (d.fitStamp || 0) + '|' + d.items.length;
@@ -158,6 +189,7 @@ function syncViewerForTab() {
   } else {
     viewer.prims = doc.prims;
     viewer.designMode = false;
+    viewer.overlayMode = 'ac';
     viewer.setDesign(null, null);
     viewer.computeBBox(); viewer.draw();
   }
@@ -210,7 +242,8 @@ function loadDxfText(text, info) {
   const parsed = parseDxf(text);
   if (!parsed.entities.length) throw new Error('도면에서 엔티티를 찾지 못했습니다. 지원하지 않는 DXF 형식이거나 빈 도면입니다.');
   const prims = flattenPrimitives(parsed);
-  doc = { name: info.name, kind: info.kind, parsed, baseParsed: parsed, prims, basePrims: prims, dxfBytes: info.dxfBytes || null, note: info.note || '' };
+  const xrefBlocks = scanXrefBlocks(text);
+  doc = { name: info.name, kind: info.kind, parsed, baseParsed: parsed, prims, basePrims: prims, dxfBytes: info.dxfBytes || null, note: info.note || '', xrefBlocks };
   const prevSub = design ? design.subview : 'plan';
   design = freshDesign();
   design.subview = prevSub;
@@ -254,6 +287,11 @@ function loadDxfText(text, info) {
 
   const showDxf = !!doc.dxfBytes;
   $('btnDxf').hidden = !showDxf; $('btnDxf2').hidden = !showDxf;
+  if (xrefBlocks.length) {
+    showXrefBanner(`⚠ <b>${esc(doc.name)}</b> 도면에서 외부참조(XREF) 흔적을 감지했습니다 — ${xrefBlocks.map(b => esc(b.name + (b.path ? ' (' + b.path + ')' : ''))).join(', ')}<br>브라우저 변환기 한계로 DWG 간 자동 결합(Bind)은 지원하지 않으니, CAD에서 BIND(결합)된 파일로 저장해 올리시거나 대표 도면을 선택해 주세요.`);
+  } else if (!multiFiles.length) {
+    showXrefBanner('');
+  }
 
   refresh();
   if (curTab === 'design') applyDesignSubviewUI(designEnsure().subview);
@@ -264,7 +302,7 @@ async function loadSample(name) {
   const s = SAMPLES[name]; if (!s) return;
   try {
     setStatus('load', `샘플 「${s.label}」 불러오는 중…`, '');
-    const res = await fetch('./samples/' + s.file + '?v=4');
+    const res = await fetch('./samples/' + s.file + '?v=5');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const text = await res.text();
     loadDxfText(text, { name: s.label + ' (샘플)', kind: 'sample' });
@@ -322,20 +360,52 @@ function mpu() { const u = TK.UNITS[state.settings.unit] || TK.UNITS.mm; return 
 function recompute() {
   if (!doc) { tk = null; renderDynamic(); return; }
   tk = TK.computeTakeoff(doc.parsed, state);
+  appendExtraRows(tk, extraTakeoffRows());
   renderDynamic();
   saveState();
 }
 function refresh() { recompute(); renderStructural(); }
 
+/* ── v4.0 — 환기(ERV) · 슬리브 자재를 기존 산출에 합산 ── */
+function appendExtraRows(t, rows) {
+  if (!t || !rows || !rows.length) return;
+  for (const r of rows) { t.materials.push(r); t.totals.mat += r.matAmt; t.totals.labor += r.laborAmt; }
+  t.totals.subtotal = t.totals.mat + t.totals.labor + t.totals.expense;
+  t.totals.vat = Math.round(t.totals.subtotal * (Number(t.totals.vatRate) || 0) / 100);
+  t.totals.grand = t.totals.subtotal + t.totals.vat;
+  t.extraRows = rows;
+}
+function extraTakeoffRows() {
+  const d = designEnsure(); const rows = [];
+  const v = d.vent;
+  if (v && v.items && v.items.length) {
+    if (!v.result && doc) { try { VENT.computeVentilation(d, doc.baseParsed || doc.parsed, doc.basePrims || doc.prims); } catch (e) { /* */ } }
+    if (v.merged !== false) rows.push(...VENT.buildVentRows(v, state));
+  }
+  if (d.sleeves && d.sleeves.items && d.sleeves.items.length) rows.push(...SLEEVE.buildSleeveRows(d.sleeves, state));
+  return rows;
+}
+function ventRecalc() {
+  const d = designEnsure();
+  if (!doc) return null;
+  try { return VENT.computeVentilation(d, doc.baseParsed || doc.parsed, doc.basePrims || doc.prims); }
+  catch (e) { console.warn('vent calc failed', e); return null; }
+}
+
 function renderStructural() {
   renderGroupList(); renderBlockList(); renderEquipBox(); renderChargeBody(); renderPriceTable();
-  renderUnitUI(); renderViewerBadge(); renderDesignUI(); renderStandHeavy();
+  renderUnitUI(); renderViewerBadge(); renderDesignUI(); renderStandHeavy(); renderMultiList();
+  const d = designEnsure();
+  if (d.subview === 'vent') renderVentUI();
+  else if (d.subview === 'sleeve') renderSleeveUI();
+  else if (d.subview === 'iso3d') renderIso3d();
+  else if (d.subview === 'details') renderDetails();
 }
 
 function renderDynamic() {
   renderKpi(); renderDerived(); renderMatTable(); renderTotals(); renderChargeTotal(); renderChargeCells();
   renderHanger(); renderBranch(); renderQuoteSummary(); renderViewerBadge();
-  syncChargePriceInput(); renderStandHeavyCells(); renderChargeFromDesignInfo();
+  syncChargePriceInput(); renderStandHeavyCells(); renderChargeFromDesignInfo(); renderExecUI();
 }
 
 function renderKpi() {
@@ -653,6 +723,9 @@ function hitTestDesign(p) {
 function onDesignClick(p) {
   if (curTab !== 'design' || !doc) return;
   const d = designEnsure();
+  if (d.subview === 'vent') return onVentClick(p);
+  if (d.subview === 'sleeve') return onSleeveClick(p);
+  if (d.subview !== 'plan') return;
   if (d.tool === 'pan') return;
   if (d.tool === 'indoor') {
     designSnapshot();
@@ -818,6 +891,8 @@ function designDxfText() {
   p(0, 'ENDTAB');
   const layered = [];
   for (const k in merged.layers) { const ly = merged.layers[k]; if (ly && ly.name && ly.name !== '0') layered.push(ly); }
+  const slv4 = (d.sleeves && d.sleeves.items) || [];
+  if (slv4.length && !layered.some(ly => ly.name === 'AC-SLEEVE')) layered.push({ name: 'AC-SLEEVE', color: 3, linetype: 'CONTINUOUS' });
   p(0, 'TABLE'); p(2, 'LAYER'); p(70, layered.length + 1);
   p(0, 'LAYER'); p(2, '0'); p(70, 0); p(62, 7); p(6, 'CONTINUOUS');
   for (const ly of layered) { p(0, 'LAYER'); p(2, ly.name); p(70, 0); p(62, Math.abs(ly.color || 7)); p(6, ly.linetype || 'CONTINUOUS'); }
@@ -835,6 +910,17 @@ function designDxfText() {
   p(0, 'SECTION'); p(2, 'ENTITIES');
   for (const e of merged.entities) emitDxfEntity(p, e);
   for (const e of merged.dims || []) emitDxfEntity(p, e);
+  /* v4.0 — AC-SLEEVE 레이어: 슬리브 심볼 + 라벨 */
+  for (const s of slv4) {
+    if (s.type === 'wall') {
+      p(0, 'LWPOLYLINE'); p(8, 'AC-SLEEVE'); p(90, 4); p(70, 1);
+      for (const [dx, dy] of [[-250, -250], [250, -250], [250, 250], [-250, 250]]) { p(10, dxfN(s.x + dx)); p(20, dxfN(s.y + dy)); }
+    } else {
+      p(0, 'CIRCLE'); p(8, 'AC-SLEEVE'); p(10, dxfN(s.x)); p(20, dxfN(s.y)); p(30, 0); p(40, dxfN(160));
+      p(0, 'CIRCLE'); p(8, 'AC-SLEEVE'); p(10, dxfN(s.x)); p(20, dxfN(s.y)); p(30, 0); p(40, dxfN(90));
+    }
+    p(0, 'TEXT'); p(8, 'AC-SLEEVE'); p(10, dxfN(s.x + 260)); p(20, dxfN(s.y + 260)); p(30, 0); p(40, 200); p(1, `${s.no} ${s.spec} ${SLEEVE.sleeveUseMeta(s.use).label}`); p(50, 0); p(7, 'STANDARD');
+  }
   p(0, 'ENDSEC'); p(0, 'EOF');
   return L.join('\n') + '\n';
 }
@@ -870,7 +956,17 @@ function applyDesignSubviewUI(sub) {
   d.subview = cur;
   document.querySelectorAll('#pane-design .subpane').forEach(el => el.classList.toggle('active', el.id === 'sub-' + cur));
   document.querySelectorAll('#designSubSeg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.sub === cur));
+  /* v4.0 — 서브뷰별 도면 뷰어 슬롯 이동 + 오버레이 모드 */
+  const card = $('viewerCard');
+  if (card && curTab === 'design') {
+    const slot = cur === 'vent' ? $('viewerSlotVent') : cur === 'sleeve' ? $('viewerSlotSleeve') : (cur === 'plan' ? $('viewerSlot3') : null);
+    if (slot && card.parentElement !== slot) slot.appendChild(card);
+  }
+  if (viewer) viewer.overlayMode = cur === 'vent' ? 'vent' : cur === 'sleeve' ? 'sleeve' : 'ac';
   renderDesignSubview();
+  if (curTab === 'design' && (cur === 'plan' || cur === 'vent' || cur === 'sleeve')) {
+    requestAnimationFrame(() => { try { viewer.resize(); if (doc) syncViewerForTab(); else viewer.draw(); } catch (e) { /* */ } });
+  }
 }
 
 function setDesignSubview(sub) {
@@ -878,7 +974,7 @@ function setDesignSubview(sub) {
   if (!DESIGN_SUBS.includes(sub)) sub = 'plan';
   d.subview = sub;
   applyDesignSubviewUI(sub);
-  if (sub === 'plan' && curTab === 'design' && doc) {
+  if ((sub === 'plan' || sub === 'vent' || sub === 'sleeve') && curTab === 'design' && doc) {
     requestAnimationFrame(() => { try { viewer.resize(); syncViewerForTab(); } catch (e) { /* */ } });
   }
   $('main').scrollTop = 0;
@@ -890,6 +986,415 @@ function renderDesignSubview() {
   else if (d.subview === 'wiring') renderWiring();
   else if (d.subview === 'check') renderChecks();
   else if (d.subview === 'load') { renderLoad(); renderSchedule(); }
+  else if (d.subview === 'vent') renderVentUI();
+  else if (d.subview === 'sleeve') renderSleeveUI();
+  else if (d.subview === 'iso3d') renderIso3d();
+  else if (d.subview === 'details') renderDetails();
+}
+
+/* ═════════════════ v4.0 — 환기(ERV) · 슬리브 · 3D 조감도 · 상세도 · 실행내역서 · XREF ═════════════════ */
+function isoMeta() {
+  return { siteName: state.site.name || '', date: state.site.date || '', company: state.tb.company || '다온소프트', drawing: doc ? doc.name : '' };
+}
+function detailMeta() {
+  const tb = state.tb || {};
+  return {
+    company: tb.company || '다온소프트', siteName: state.site.name || '', designer: state.site.author || tb.designer || '-',
+    author: state.site.author || '', scale: tb.scale || '1:30', prefix: tb.prefix || 'M', date: state.site.date || '',
+    drawing: doc ? doc.name : ''
+  };
+}
+function siteFileBase() {
+  const nm = (state.site.name || '자동설계').replace(/[\\/:*?"<>|]/g, '_').slice(0, 36);
+  return `에어산출_${nm}_${state.site.date || new Date().toISOString().slice(0, 10)}`;
+}
+
+/* ── ⑥ 환기 배치 클릭 ── */
+function onVentClick(p) {
+  const d = designEnsure(); const v = d.vent;
+  if (v.tool === 'pan') return;
+  const id = 'v' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+  if (v.tool === 'delete') {
+    let best = null, bd = Infinity;
+    for (const it of v.items) { const dist = Math.hypot(it.x - p.x, it.y - p.y); if (dist < bd) { bd = dist; best = it; } }
+    const thr = 22 / (viewer.view.scale || 1);
+    if (!best || bd > Math.max(600, thr)) { toast('그 자리에 환기 장비가 없습니다', 1200); return; }
+    v.items = v.items.filter(i => i.id !== best.id);
+    ventRecalc(); refresh(); renderIso3d(); toast('환기 장비를 삭제했습니다', 1200); return;
+  }
+  if (v.tool === 'erv') {
+    const ex = v.items.find(i => i.kind === 'erv');
+    if (ex) { ex.x = Math.round(p.x); ex.y = Math.round(p.y); }
+    else v.items.unshift({ id, kind: 'erv', x: Math.round(p.x), y: Math.round(p.y), cmh: v.ervModel || (v.result && v.result.rec.cmh) || 350 });
+    ventRecalc(); refresh(); renderIso3d(); toast('ERV(전열교환기) 위치를 배치했습니다', 1400); return;
+  }
+  if (['sa', 'ra', 'oa', 'ea'].includes(v.tool)) {
+    v.items.push({ id, kind: v.tool, x: Math.round(p.x), y: Math.round(p.y) });
+    ventRecalc(); refresh(); renderIso3d();
+    toast({ sa: '급기(SA) 디퓨저 추가', ra: '환기(RA) 디퓨저 추가', oa: '외기(OA) 루버 추가', ea: '배기(EA) 루버 추가' }[v.tool], 1200);
+  }
+}
+
+/* ── ⑦ 슬리브 클릭 ── */
+function onSleeveClick(p) {
+  const d = designEnsure(); const s = d.sleeves;
+  if (s.tool === 'pan') return;
+  if (s.tool === 'add') {
+    const it = SLEEVE.addSleeve(s, { type: 'slab', use: 'ref', spec: '125A', x: p.x, y: p.y, src: '수동 추가' });
+    s.selectedId = null; refresh(); toast(`${it.no} 슬리브를 추가했습니다`, 1200); return;
+  }
+  let best = null, bd = Infinity;
+  for (const it of s.items) { const dist = Math.hypot(it.x - p.x, it.y - p.y); if (dist < bd) { bd = dist; best = it; } }
+  const thr = 24 / (viewer.view.scale || 1);
+  const near = !!best && bd <= Math.max(700, thr);
+  if (s.tool === 'delete') {
+    if (!near) { toast('그 자리에 슬리브가 없습니다', 1200); return; }
+    s.items = s.items.filter(i => i.id !== best.id); s.selectedId = null; refresh(); toast(`${best.no} 슬리브 삭제`, 1200); return;
+  }
+  if (s.tool === 'move') {
+    if (!s.selectedId) {
+      if (!near) { toast('이동할 슬리브를 클릭하세요', 1400); return; }
+      s.selectedId = best.id; renderSleeveUI(); viewer.draw(); toast(`${best.no} 선택 — 이동할 새 위치를 클릭하세요`, 1800); return;
+    }
+    const mv = s.items.find(i => i.id === s.selectedId); if (!mv) { s.selectedId = null; return; }
+    if (near && best.id === mv.id) { toast(`${mv.no} 선택됨 — 다른 위치를 클릭해 이동하세요`, 1600); return; }
+    mv.x = Math.round(p.x); mv.y = Math.round(p.y); s.selectedId = null; refresh(); toast('슬리브 위치를 이동했습니다', 1200);
+  }
+}
+
+/* ── ⑥ 환기(ERV) UI ── */
+function renderVentUI() {
+  const d = designEnsure(); const v = d.vent;
+  if (!$('ventSummary')) return;
+  const r = ventRecalc();
+  document.querySelectorAll('#ventToolSeg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.vtool === v.tool));
+  const rec = r ? r.rec : (v.result && v.result.rec);
+  const sel = $('ventErvModel');
+  if (sel) {
+    if (!sel.dataset.init) {
+      sel.innerHTML = '<option value="">자동 추천</option>' + VENT.ERV_MODELS.map(m => `<option value="${m.cmh}">${m.cmh} CMH</option>`).join('');
+      sel.dataset.init = '1';
+    }
+    if (document.activeElement !== sel) sel.value = v.ervModel ? String(v.ervModel) : '';
+    const autoOpt = sel.querySelector('option[value=""]');
+    if (autoOpt && rec) autoOpt.textContent = `자동 추천 (${rec.cmh} CMH × ${rec.count}대)`;
+  }
+  if ($('ventMergeSel') && document.activeElement !== $('ventMergeSel')) $('ventMergeSel').value = v.merged ? '1' : '0';
+  const hint = $('ventHint');
+  const counts = r ? r.counts : { erv: 0, sa: 0, ra: 0, oa: 0, ea: 0 };
+  if (hint) {
+    if (!doc) { hint.innerHTML = '도면 없음 — ① 도면·업로드 탭에서 「🏗️ 빈 오피스 건축도면 (설계용)」 샘플을 불러오세요.'; hint.className = 'design-hint'; }
+    else {
+      hint.innerHTML = `📍 <b>${esc(doc.name)}</b> · 배치: ERV <b>${counts.erv}</b>대 · SA <b>${counts.sa}</b> · RA <b>${counts.ra}</b> · OA <b>${counts.oa}</b> · EA <b>${counts.ea}</b> — 도면을 클릭해 환기 장비를 배치하거나 [🪄 환기 예시 배치]를 누르세요.`;
+      hint.className = 'design-hint' + (v.tool !== 'pan' && v.tool !== 'delete' ? ' warn' : '');
+    }
+  }
+  const sum = $('ventSummary');
+  if (!r || !v.items.length) {
+    $('ventResultSub').textContent = '아직 계산 전';
+    sum.innerHTML = '<div class="empty">[🪄 환기 예시 배치] 또는 도면 클릭으로 ERV·디퓨저·루버를 배치하면 실별 필요 풍량과 4라인 직교 덕트가 자동 계산됩니다.</div>';
+    $('ventRoomBody').innerHTML = ''; $('ventRouteBody').innerHTML = '';
+  } else {
+    $('ventResultSub').textContent = `총 ${r.totalCmh.toLocaleString('ko-KR')} CMH · ERV ${r.counts.erv}대 (${r.capacity} CMH · 용량비 ${r.ratio}%)`;
+    const chips = [
+      ['총 필요 환기풍량', `${r.totalCmh.toLocaleString('ko-KR')} CMH`, 'em'],
+      ['추천 ERV', `${r.rec.cmh} CMH × ${r.rec.count}대`, 'am'],
+      ['배치 ERV', `${r.counts.erv}대 · ${r.capacity} CMH`],
+      ['급기 디퓨저 SA', `${r.counts.sa}개`],
+      ['환기 디퓨저 RA', `${r.counts.ra}개`],
+      ['외기/배기 루버', `OA ${r.counts.oa} · EA ${r.counts.ea}`],
+      ['덕트 합계', `${(r.lengths.total / 1000).toFixed(1)} m`, 'em'],
+      ['자재 산출', v.merged !== false ? '에어컨 산출과 합산' : '환기만 분리', v.merged !== false ? 'em' : 'am']
+    ];
+    sum.innerHTML = chips.map(([a, b, c]) => `<div class="dchip ${c || ''}"><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('');
+    const useOpts = (cur) => VENT.VENT_USES.map(u => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${esc(u.label)}</option>`).join('');
+    $('ventRoomBody').innerHTML = (v.rooms || []).map((room, i) => {
+      const c = r.rooms[i] || VENT.computeRoomVent(room);
+      return `<tr data-vri="${i}">
+        <td><input type="text" data-vrf="name" value="${esc(room.name || '')}" aria-label="실명" /></td>
+        <td class="r"><input type="number" data-vrf="area" value="${room.area}" min="0" step="0.1" aria-label="면적" /></td>
+        <td><select data-vrf="use" aria-label="용도">${useOpts(room.use)}</select></td>
+        <td class="r"><input type="number" data-vrf="people" value="${room.people === '' || room.people === undefined || room.people === null ? '' : room.people}" placeholder="${c.people}" min="0" step="1" aria-label="인원" /></td>
+        <td class="r vr-cmh"><b>${c.cmh.toFixed(1)}</b></td>
+        <td class="r">${c.sa}개</td><td class="r">${c.ra}개</td>
+      </tr>`;
+    }).join('');
+    const rowOf = (label, key, note) => {
+      const R = r.routes[key];
+      if (!R || !R.items.length) return `<tr><td>${label}</td><td>${note}</td><td class="r">—</td><td>—</td><td class="r">0.0</td></tr>`;
+      const dia = (key === 'sa' || key === 'ra') ? `Φ${R.dia} 본관 / Φ${VENT.ductDia(r.totalCmh / Math.max(1, R.items.length))} 가지` : `Φ${R.dia}`;
+      return `<tr><td>${label}</td><td>${note} (${R.items.length}개소)</td><td class="r">${r.totalCmh.toLocaleString('ko-KR')} CMH</td><td>${dia}</td><td class="r">${(R.totalLen / 1000).toFixed(1)}</td></tr>`;
+    };
+    $('ventRouteBody').innerHTML =
+      rowOf('SA 급기', 'sa', 'ERV → 급기 디퓨저') + rowOf('RA 환기', 'ra', '환기 디퓨저 → ERV') +
+      rowOf('OA 외기', 'oa', '외기 루버 → ERV') + rowOf('EA 배기', 'ea', 'ERV → 배기 루버');
+  }
+  const list = $('ventList');
+  if (list) {
+    $('ventListSub').textContent = `총 ${v.items.length}개소`;
+    if (!v.items.length) list.innerHTML = '<div class="empty">배치된 환기 장비가 없습니다. [🪄 환기 예시 배치] 또는 도면 클릭으로 배치하세요.</div>';
+    else list.innerHTML = v.items.map(it => {
+      const tag = it.kind === 'erv' ? 'ERV' : it.kind.toUpperCase();
+      let name = '';
+      if (it.kind === 'erv') name = `전열교환기 ERV <select data-verv="${esc(it.id)}">${VENT.ERV_MODELS.map(m => `<option value="${m.cmh}" ${Number(it.cmh) === m.cmh ? 'selected' : ''}>${m.cmh} CMH</option>`).join('')}</select>`;
+      else if (it.kind === 'sa') name = `급기 디퓨저 (SA)${it.room ? ' · ' + esc(it.room) : ''}`;
+      else if (it.kind === 'ra') name = `환기 디퓨저 (RA)${it.room ? ' · ' + esc(it.room) : ''}`;
+      else if (it.kind === 'oa') name = '외기 루버 (OA · 웨더후드)';
+      else name = '배기 루버 (EA · 웨더후드)';
+      return `<div class="design-item" data-vid="${esc(it.id)}"><span class="di-tag ${it.kind === 'erv' ? '' : 'odu'}">${tag}</span><span class="di-name">${name}</span><span class="di-pos">X ${Math.round(it.x).toLocaleString('ko-KR')} · Y ${Math.round(it.y).toLocaleString('ko-KR')}</span><button class="di-del" data-vdel="${esc(it.id)}" title="삭제">✕</button></div>`;
+    }).join('');
+  }
+  if (viewer && curTab === 'design' && d.subview === 'vent') viewer.draw();
+}
+
+/* ── ⑦ 슬리브 UI ── */
+function renderSleeveUI() {
+  const d = designEnsure(); const s = d.sleeves;
+  if (!$('sleeveBody')) return;
+  const st = SLEEVE.sleeveStats(s);
+  document.querySelectorAll('#sleeveToolSeg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.stool === s.tool));
+  const datum = SLEEVE.datumOf(doc ? (doc.basePrims || doc.prims) : [], d);
+  const hint = $('sleeveHint');
+  if (hint) {
+    if (!doc) hint.innerHTML = '도면 없음 — ① 도면·업로드 탭에서 「🏗️ 빈 오피스 건축도면 (설계용)」 샘플을 불러오세요.';
+    else hint.innerHTML = `📍 <b>${esc(doc.name)}</b> · 슬리브 <b>${st.total}</b>개소 (슬래브 ${st.slab} · 벽체 ${st.wall}) — [🪄 슬리브 자동 추출]은 ① 평면 배치(ODU 입상 PS)와 ⑥ 환기 배치(OA/EA 루버)에서 위치를 가져옵니다.`;
+  }
+  $('sleeveSummary').innerHTML = [
+    ['슬리브 합계', `${st.total}개소`, 'em'], ['슬래브 관통', `${st.slab}개소`], ['벽체 관통', `${st.wall}개소`],
+    ['냉매/드레인', `${st.ref}개소`], ['환기 OA', `${st.oa}개소`], ['환기 EA', `${st.ea}개소`],
+    ['코어타공(자동)', `${st.coreHoles}개소`, 'am'], ['방화실링(자동)', `${st.fireSeals}개소`, 'am']
+  ].map(([a, b, c]) => `<div class="dchip ${c || ''}"><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('');
+  $('sleeveSub').textContent = `기준선 (${datum.x0.toFixed(0)}, ${datum.y0.toFixed(0)}) 대비 X/Y (m) · 표에서 직접 수정 가능`;
+  const body = $('sleeveBody');
+  if (!s.items.length) body.innerHTML = '<tr><td colspan="7" class="empty">슬리브가 없습니다 — [🪄 슬리브 자동 추출]을 누르거나 [＋ 슬리브 추가] 후 도면을 클릭하세요.</td></tr>';
+  else {
+    const typeOpts = (cur) => SLEEVE.SLEEVE_TYPES.map(t => `<option value="${t.id}" ${t.id === cur ? 'selected' : ''}>${esc(t.label)}</option>`).join('');
+    const useOpts = (cur) => SLEEVE.SLEEVE_USES.map(u => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${esc(u.label)}</option>`).join('');
+    const specOpts = (cur) => SLEEVE.SLEEVE_SPECS.map(sp => `<option value="${sp}" ${sp === cur ? 'selected' : ''}>${sp}</option>`).join('');
+    body.innerHTML = s.items.map(it => {
+      const xm = (it.x - datum.x0) / 1000, ym = (it.y - datum.y0) / 1000;
+      const col = SLEEVE.sleeveUseMeta(it.use).color;
+      return `<tr data-si="${esc(it.id)}" class="${s.selectedId === it.id ? 'sel' : ''}">
+        <td><b style="color:${col}">${esc(it.no)}</b></td>
+        <td><select data-sf="type">${typeOpts(it.type)}</select></td>
+        <td><select data-sf="use">${useOpts(it.use)}</select></td>
+        <td><select data-sf="spec">${specOpts(it.spec)}</select></td>
+        <td class="r"><input type="number" data-sf="xm" value="${xm.toFixed(2)}" step="0.01" aria-label="X 좌표(m)" /></td>
+        <td class="r"><input type="number" data-sf="ym" value="${ym.toFixed(2)}" step="0.01" aria-label="Y 좌표(m)" /></td>
+        <td><button class="di-del" data-sdel="${esc(it.id)}" title="삭제">✕</button></td>
+      </tr>`;
+    }).join('');
+  }
+  const sec = $('sleeveSections');
+  if (sec && sec.dataset.built !== '1') { sec.innerHTML = SLEEVE.buildSleeveSectionsSvg(); sec.dataset.built = '1'; }
+  if (viewer && curTab === 'design' && d.subview === 'sleeve') viewer.draw();
+}
+
+/* ── ⑧ 3D 조감도 UI ── */
+function renderIso3d() {
+  const d = designEnsure(); const wrap = $('isoWrap'); if (!wrap) return;
+  const opt = d.iso3d;
+  const yawEl = $('isoYaw'), zoomEl = $('isoZoom');
+  if (yawEl && document.activeElement !== yawEl) yawEl.value = opt.yaw;
+  if (zoomEl && document.activeElement !== zoomEl) zoomEl.value = opt.zoom;
+  if ($('isoAcOn')) $('isoAcOn').checked = opt.showAc !== false;
+  if ($('isoVentOn')) $('isoVentOn').checked = opt.showVent !== false;
+  document.querySelectorAll('#isoThemeSeg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.theme === (opt.theme || 'white')));
+  const prims = doc ? (doc.basePrims || doc.prims) : [];
+  try { wrap.innerHTML = ISO.buildIsoSvg({ prims, design: d, opt, meta: isoMeta() }); }
+  catch (e) { wrap.innerHTML = `<div class="empty">3D 조감도 생성 실패: ${esc(e.message)}</div>`; }
+}
+
+/* ── ⑨ 상세도 UI ── */
+function renderDetails() {
+  const wrap = $('detailsWrap'); if (!wrap) return;
+  const meta = detailMeta();
+  const setV = (id, val) => { const el = $(id); if (el && document.activeElement !== el) el.value = val; };
+  setV('tbCompany', state.tb.company || '다온소프트'); setV('tbDesigner', state.tb.designer || ''); setV('tbScale', state.tb.scale || '1:30'); setV('tbPrefix', state.tb.prefix || 'M');
+  wrap.innerHTML = DET.DETAIL_KINDS.map((k, i) => {
+    const dm = DET.detailMetaOf(k); const no = `${meta.prefix}-0${i + 1}`;
+    return `<div class="detail-card"><div class="detail-cap"><b>${esc(no)}</b> ${esc(dm.name)}</div>${DET.buildDetailSheetSvg(k, meta)}</div>`;
+  }).join('');
+}
+
+/* ── 내부 실행내역서 UI ── */
+function renderExecUI() {
+  const card = $('execCard'); if (!card) return;
+  const ex = EX.computeExec(tk, state);
+  const setN = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = v; };
+  setN('execMatRate', state.exec.rates.material); setN('execLaborRate', state.exec.rates.labor); setN('execExpenseRate', state.exec.rates.expense);
+  const sum = $('execSummary');
+  if (sum) sum.innerHTML =
+    `<div class="exec-kpi quote"><span>제안 견적가 <small>VAT 별도</small></span><b>${TK.fmtWon(ex.quoteSubtotal)}</b></div>` +
+    `<div class="exec-kpi cost"><span>실행 원가 합계</span><b>${TK.fmtWon(ex.execTotal)}</b></div>` +
+    `<div class="exec-kpi profit ${ex.netProfit < 0 ? 'neg' : ''}"><span>예상 순이익</span><b>${TK.fmtWon(ex.netProfit)}</b></div>` +
+    `<div class="exec-kpi margin ${ex.marginPct < 0 ? 'neg' : ''}"><span>마진율</span><b>${ex.marginPct.toFixed(1)}%</b></div>`;
+  const body = $('execBody'); if (!body) return;
+  if (!tk || !ex.rows.length) { body.innerHTML = '<tr><td colspan="10" class="empty">도면을 불러와 자재 산출이 있으면 항목별 견적 vs 실행 비교가 표시됩니다.</td></tr>'; return; }
+  body.innerHTML = ex.rows.map(r => {
+    const ov = (state.exec.overrides && state.exec.overrides[r.id]) || {};
+    return `<tr data-xrow="${esc(r.id)}">
+      <td class="xt-grp">${esc(r.group)}</td><td>${esc(r.name)}${r.isActual ? ' <em class="xt-tag">실비 100%</em>' : ''}</td><td>${esc(r.spec)}</td>
+      <td class="r">${TK.fmtNum(r.qty, r.unit === 'm' ? 1 : 0)} ${esc(r.unit)}</td>
+      <td class="r">${TK.fmtNum(Math.round(r.quoteMat + r.quoteLabor))}</td>
+      <td class="r xt-in"><input type="number" data-xid="${esc(r.id)}" data-xf="mat" value="${r.hasMat ? ov.mat : ''}" placeholder="${Math.round(r.autoMatUnit)}" min="0" step="100" aria-label="실행 자재단가" /><span class="xt-sep">/</span><input type="number" data-xid="${esc(r.id)}" data-xf="labor" value="${r.hasLabor ? ov.labor : ''}" placeholder="${Math.round(r.autoLaborUnit)}" min="0" step="100" aria-label="실행 노무단가" /></td>
+      <td class="r">${TK.fmtNum(r.quoteAmt)}</td><td class="r">${TK.fmtNum(r.execAmt)}</td>
+      <td class="r">${TK.fmtNum(r.margin)}</td><td class="r ${r.marginPct < 0 ? 'xt-neg' : ''}">${r.marginPct.toFixed(1)}%</td></tr>`;
+  }).join('');
+}
+
+/* ── 내보내기 (환기 · 슬리브 · 3D · 상세도 · 내부 실행내역서) ── */
+function exportVentPng() {
+  const d = designEnsure();
+  if (!doc || !d.vent.items.length) { toast('먼저 [🪄 환기 예시 배치]로 환기 장비를 배치해 주세요'); return; }
+  ventRecalc();
+  try {
+    const cv = VENT.renderVentPng({ prims: doc.basePrims || doc.prims, design: d, meta: isoMeta() });
+    cv.toBlob(blob => { if (!blob) { toast('PNG 변환 실패'); return; } downloadBlob(blob, `${siteFileBase()}_환기평면.png`); toast('🖼️ 환기 평면 PNG (2400×1400)를 저장했습니다', 2400); }, 'image/png');
+  } catch (e) { toast('환기 PNG 생성 실패: ' + e.message); }
+}
+async function exportSleevePng() {
+  const d = designEnsure();
+  if (!doc) { toast('먼저 도면을 불러와 주세요'); return; }
+  try {
+    toast('🕳 슬리브 도면 PNG 생성 중…', 1200);
+    const cv = await SLEEVE.renderSleevePng({ prims: doc.basePrims || doc.prims, design: d, meta: isoMeta() });
+    const blob = await new Promise(res => cv.toBlob(b => res(b), 'image/png'));
+    if (!blob) { toast('PNG 변환 실패'); return; }
+    downloadBlob(blob, `${siteFileBase()}_슬리브도면.png`);
+    toast('🖼️ 슬리브 도면 PNG (2400×1500)를 저장했습니다', 2400);
+  } catch (e) { toast('슬리브 PNG 생성 실패: ' + e.message); }
+}
+async function exportIsoPng() {
+  const d = designEnsure();
+  try {
+    toast('🧊 3D 조감도 PNG 생성 중…', 1200);
+    const cv = await ISO.renderIsoPng({ prims: doc ? (doc.basePrims || doc.prims) : [], design: d, opt: { ...d.iso3d }, meta: isoMeta() });
+    const blob = await new Promise(res => cv.toBlob(b => res(b), 'image/png'));
+    if (!blob) { toast('PNG 변환 실패'); return; }
+    downloadBlob(blob, `${siteFileBase()}_3D조감도.png`);
+    toast('🖼️ 3D 조감도 PNG (2400×1500)를 저장했습니다', 2400);
+  } catch (e) { toast('3D 조감도 PNG 생성 실패: ' + e.message); }
+}
+async function exportDetailsPng() {
+  try {
+    toast('📘 상세도 시트 PNG 생성 중…', 1200);
+    const cv = await DET.renderDetailsPng(detailMeta());
+    const blob = await new Promise(res => cv.toBlob(b => res(b), 'image/png'));
+    if (!blob) { toast('PNG 변환 실패'); return; }
+    downloadBlob(blob, `${siteFileBase()}_표준상세도.png`);
+    toast('🖼️ 표준 설치 상세도 시트 PNG (2400×1600)를 저장했습니다', 2400);
+  } catch (e) { toast('상세도 PNG 생성 실패: ' + e.message); }
+}
+function exportExecXlsx() {
+  if (!tk) { toast('도면을 불러온 뒤에 내려받을 수 있습니다'); return; }
+  const ex = EX.computeExec(tk, state);
+  const { s1, s2 } = EX.buildExecWorkbookData(tk, { ...state, _docName: doc ? doc.name : '' }, ex);
+  const wb = XLSX.utils.book_new();
+  const ws1 = XLSX.utils.aoa_to_sheet(s1); ws1['!cols'] = [{ wch: 34 }, { wch: 18 }, { wch: 46 }];
+  const ws2 = XLSX.utils.aoa_to_sheet(s2); ws2['!cols'] = [{ wch: 16 }, { wch: 26 }, { wch: 24 }, { wch: 6 }, { wch: 9 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 9 }, { wch: 34 }];
+  XLSX.utils.book_append_sheet(wb, ws1, '수익요약');
+  XLSX.utils.book_append_sheet(wb, ws2, '항목별견적vs실행');
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  downloadBlob(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${siteFileBase()}_내부_실행내역서.xlsx`);
+  toast('📊 내부용 실행내역서 .xlsx (수익요약 · 항목별견적vs실행)를 내려받았습니다', 2600);
+}
+function doExecPrint() {
+  if (!tk) { toast('도면을 불러온 뒤에 인쇄할 수 있습니다'); return; }
+  const ex = EX.computeExec(tk, state);
+  $('printSheet').innerHTML = EX.buildExecPrintHtml(tk, { ...state, _docName: doc ? doc.name : '' }, ex);
+  setTimeout(() => window.print(), 60);
+}
+
+/* ── 폴더/다중 파일 · XREF 감지 ── */
+const XREF_MSG = '브라우저 변환기 한계로 DWG 간 자동 결합(Bind)은 지원하지 않으니, CAD에서 BIND(결합)된 파일로 저장해 올리시거나 대표 도면을 선택해 주세요.';
+function scanXrefBlocks(text) {
+  const out = [];
+  if (!text) return out;
+  try {
+    const blocks = text.split(/\r?\n\s*0\s*\r?\n\s*BLOCK\s*\r?\n/).slice(1);
+    for (const b of blocks) {
+      const head = b.split(/\r?\n\s*0\s*\r?\n\s*ENDBLK/)[0].slice(0, 1500);
+      const lines = head.split(/\r?\n/).map(x => x.trim());
+      let name = '', path = '', flags = 0;
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (lines[i] === '2' && !name) name = lines[i + 1];
+        else if (lines[i] === '1' && !path) path = lines[i + 1];
+        else if (lines[i] === '70' && !flags) flags = parseInt(lines[i + 1], 10) || 0;
+      }
+      if ((flags & 4) || /^ACAD_(XREF|OVERLAY)/i.test(name) || (path && /\.(dwg|dxf)$/i.test(path))) out.push({ name: name || '(이름 없음)', path: path || '' });
+    }
+  } catch (e) { /* */ }
+  if (!out.length && /ACAD_XREF|ACAD_OVERLAY/i.test(text)) out.push({ name: 'ACAD_XREF', path: '' });
+  return out;
+}
+function countDxfEntities(text) {
+  return (text.match(/\r?\n\s*(?:LINE|LWPOLYLINE|POLYLINE|CIRCLE|ARC|TEXT|MTEXT|INSERT|DIMENSION)\s*\r?\n/g) || []).length;
+}
+function showXrefBanner(html) {
+  const el = $('xrefBanner'); if (!el) return;
+  if (!html) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false; el.innerHTML = html;
+}
+async function handleFileList(fileArr, origin = {}) {
+  const all = [...(fileArr || [])];
+  if (!all.length) return;
+  const cad = all.filter(f => /\.(dxf|dwg)$/i.test(f.name || ''));
+  const ignored = all.length - cad.length;
+  if (!cad.length) { setStatus('err', '❌ 선택한 폴더에 .DXF / .DWG 파일이 없습니다.', ''); toast('.DXF / .DWG 파일이 없습니다'); return; }
+  if (cad.length === 1 && !origin.dir) { handleFile(cad[0]); return; }
+  toast(`📁 CAD 파일 ${cad.length}개 감지 — 외부참조(XREF)·메인 후보 분석 중…`, 2000);
+  const recs = [];
+  for (const f of cad.slice(0, 40)) {
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    const rec = { file: f, name: f.name, path: f.webkitRelativePath || f.name, kind: ext, size: f.size, entities: 0, xrefName: /(^|[_\-\s.])(xref|ref|xr|외부참조|참조)([_\-\s.]|$)/i.test(f.name.replace(/\.[^.]+$/, '')), xrefBlocks: [], text: null, err: '' };
+    if (ext === 'dxf') {
+      try { const buf = await f.arrayBuffer(); const text = decodeDxfBuffer(buf); rec.text = text; rec.entities = countDxfEntities(text); rec.xrefBlocks = scanXrefBlocks(text); }
+      catch (e) { rec.err = e.message; }
+    }
+    recs.push(rec);
+  }
+  const baseNames = recs.map(r => r.name.replace(/\.[^.]+$/, ''));
+  for (const r of recs) {
+    if (!r.text) continue;
+    const U = r.text.toUpperCase();
+    for (const n of baseNames) {
+      if (n.length >= 3 && U.includes(n.toUpperCase()) && !r.name.toUpperCase().startsWith(n.toUpperCase())) {
+        if (!r.xrefBlocks.some(b => b.name === n)) r.xrefBlocks.push({ name: n, path: n });
+      }
+    }
+  }
+  recs.forEach(r => { r.xref = !!(r.xrefName || r.xrefBlocks.length); });
+  const scored = recs.map(r => ({ r, score: (r.kind === 'dxf' ? Math.max(1, r.entities) : 100) * (r.xref ? 0.3 : 1) })).sort((a, b) => b.score - a.score);
+  if (scored[0]) scored[0].r.main = true;
+  multiFiles = recs; lastMultiMeta = { ignored, origin };
+  const main = recs.find(r => r.main);
+  if (main && main.kind === 'dxf' && main.text) {
+    try { loadDxfText(main.text, { name: main.path || main.name, kind: 'dxf', byteLength: main.size }); } catch (e) { setStatus('err', `❌ ${main.name} 해석 실패: ${e.message}`, ''); }
+  }
+  renderMultiList();
+  toast(`📁 ${recs.length}개 파일 분석 완료${main ? ' — 메인 후보: ' + main.name : ''}`, 2600);
+}
+function renderMultiList() {
+  const box = $('multiFileBox'); if (!box) return;
+  if (!multiFiles.length) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  const anyX = multiFiles.some(r => r.xref);
+  let h = `<div class="multi-head"><b>📁 CAD 파일 ${multiFiles.length}개</b>${lastMultiMeta.ignored ? `<span class="muted"> · CAD 외 파일 ${lastMultiMeta.ignored}개 건너뜀</span>` : ''}<span class="multi-tip">메인 후보를 자동 추천합니다. 다른 파일을 누르면 그 도면으로 불러옵니다.</span></div>`;
+  if (anyX) h += `<div class="xref-banner"><b>⚠ 외부참조(XREF) 감지</b> — ${esc(XREF_MSG)}</div>`;
+  h += multiFiles.map((r, i) => {
+    const refs = r.xrefBlocks && r.xrefBlocks.length ? r.xrefBlocks.map(b => esc(b.name + (b.path && b.path !== b.name ? ` (${b.path})` : ''))).join(', ') : '';
+    return `<div class="multi-item ${r.main ? 'main' : ''}">
+      <div class="mi-info"><b class="mi-name">${r.main ? '⭐ ' : ''}${esc(r.path || r.name)}</b>
+        <span class="mi-meta">${r.kind.toUpperCase()} · ${(r.size / 1024).toFixed(1)} KB${r.kind === 'dxf' ? ` · 엔티티 ${r.entities}개` : ''}${r.err ? ' · 해석 오류' : ''}</span>
+        ${r.main ? '<span class="mi-badge main">메인 후보 추천</span>' : ''}${r.xref ? '<span class="mi-badge xref">XREF 의심</span>' : ''}
+        ${refs ? `<span class="mi-ref">외부참조: ${refs}</span>` : ''}</div>
+      <button class="btn ghost sm" data-mload="${i}">이 도면 불러오기</button>
+    </div>`;
+  }).join('');
+  box.innerHTML = h;
+  if (anyX) showXrefBanner(`⚠ <b>외부참조(XREF) 감지</b> — ${esc(XREF_MSG)}`);
+  else showXrefBanner('');
 }
 
 /* ── ② 배관 계통도 ── */
@@ -1339,7 +1844,7 @@ function xlsxData() {
   const site = state.site, t = tk.totals, d = tk.derived, eq = tk.equipment.qty;
   // 시트 1: 견적요약
   const s1 = [];
-  s1.push(['에어산출 PRO — 시스템에어컨 자재 산출 견적요약']);
+  s1.push(['에어산출 PRO v4.0 — 시스템에어컨·환기 자재 산출 견적요약']);
   s1.push([`생성일시: ${new Date().toLocaleString('ko-KR')}`]);
   s1.push([]);
   s1.push(['현장명', site.name || '', '', '작성일', site.date || '']);
@@ -1356,7 +1861,7 @@ function xlsxData() {
   s1.push([]);
   if (design && design.applied && design.result && !design.result.error) {
     const dr = design.result;
-    s1.push(['■ 자동 배관 설계 요약 (에어산출 PRO v3.1 · 종합 설계 워크플로우)']);
+    s1.push(['■ 자동 배관 설계 요약 (에어산출 PRO v4.0 · 종합 설계 워크플로우)']);
     s1.push(['항목', '값']);
     s1.push(['주배관 방향', dr.dir === 'h' ? '가로 주배관' : '세로 주배관']);
     s1.push(['실내기 총 냉방용량', `${dr.totalKw} kW (${dr.totalHP} HP 환산)`]);
@@ -1365,6 +1870,29 @@ function xlsxData() {
     s1.push(['냉매배관 길이', `주배관 ${(dr.lengths.refMain / 1000).toFixed(1)}m + 가지 ${(dr.lengths.refBranch / 1000).toFixed(1)}m = ${(dr.lengths.refTotal / 1000).toFixed(1)}m`]);
     s1.push(['Y관 / 유선리모컨', `${dr.yCount}개 / ${dr.remoteCount}개`]);
     s1.push(['참고', dr.notice]);
+    s1.push([]);
+  }
+  /* v4.0 — 환기(ERV) · 슬리브 요약 */
+  const dv4 = designEnsure().vent;
+  if (dv4 && dv4.items && dv4.items.length && dv4.result) {
+    const vr = dv4.result;
+    s1.push(['■ 환기(ERV) 설계 요약 (에어산출 PRO v4.0)']);
+    s1.push(['항목', '값']);
+    s1.push(['총 필요 환기 풍량', `${vr.totalCmh} CMH`]);
+    s1.push(['추천 / 배치 ERV', `${vr.rec.cmh} CMH × ${vr.rec.count}대 추천 / ${vr.counts.erv}대 배치 (${vr.capacity} CMH · 용량비 ${vr.ratio}%)`]);
+    s1.push(['디퓨저 / 루버', `SA ${vr.counts.sa} · RA ${vr.counts.ra} · OA ${vr.counts.oa} · EA ${vr.counts.ea}`]);
+    s1.push(['덕트 합계', `SA ${(vr.lengths.sa / 1000).toFixed(1)}m · RA ${(vr.lengths.ra / 1000).toFixed(1)}m · OA ${(vr.lengths.oa / 1000).toFixed(1)}m · EA ${(vr.lengths.ea / 1000).toFixed(1)}m`]);
+    s1.push(['참고', vr.notice]);
+    s1.push([]);
+  }
+  const sl4 = designEnsure().sleeves;
+  if (sl4 && sl4.items && sl4.items.length) {
+    const sst = SLEEVE.sleeveStats(sl4);
+    s1.push(['■ 슬리브 집계 (에어산출 PRO v4.0)']);
+    s1.push(['항목', '값']);
+    s1.push(['슬리브', `합계 ${sst.total}개소 (슬래브 ${sst.slab} · 벽체 ${sst.wall})`]);
+    s1.push(['용도별', `냉매/드레인 ${sst.ref} · 환기 OA ${sst.oa} · 환기 EA ${sst.ea}`]);
+    s1.push(['코어타공 / 방화실링', `${sst.coreHoles}개소 / ${sst.fireSeals}개소`]);
     s1.push([]);
   }
   s1.push(['■ 공종별 배관 물량 (수직·여유 보정 포함)']);
@@ -1532,29 +2060,35 @@ function doPrint() {
 async function doReport() {
   if (!tk) { toast('도면을 불러온 뒤에 종합 설계 보고서를 만들 수 있습니다'); return; }
   try {
-    toast('📑 종합 설계 보고서 준비 중… (계통도·배선도 이미지 생성)', 1600);
+    toast('📑 종합 설계 보고서 준비 중… (평면·환기·슬리브·3D·계통도 이미지 생성)', 1800);
     const d = designEnsure();
-    let pipeImg = '', wireImg = '', planImg = '';
+    const imgs = { planImg: '', pipeImg: '', wireImg: '', ventImg: '', sleeveImg: '', isoImg: '', detailImg: '' };
+    const meta = designMeta();
     if (d.result && !d.result.error) {
-      const meta = designMeta();
-      /* v3.1 — 화이트 탑뷰 제품 심볼·현장 CAD 표기가 반영된 평면 배치도 이미지 */
-      try { planImg = DS.renderDesignPng({ prims: doc.basePrims || doc.prims, design: d, result: d.result, meta }).toDataURL('image/png'); } catch (e) { planImg = ''; }
-      const pSvg = SCH.buildPipingExportSVG(d, d.result, meta);
-      pipeImg = await SCH.svgToPngDataUrl(pSvg, 1800, 1050);
-      const wSvg = SCH.buildWiringExportSVG(d, d.result, meta);
-      wireImg = await SCH.svgToPngDataUrl(wSvg, 1800, 1050);
+      try { imgs.planImg = DS.renderDesignPng({ prims: doc.basePrims || doc.prims, design: d, result: d.result, meta }).toDataURL('image/png'); } catch (e) { imgs.planImg = ''; }
+      try { imgs.pipeImg = await SCH.svgToPngDataUrl(SCH.buildPipingExportSVG(d, d.result, meta), 1800, 1050); } catch (e) { imgs.pipeImg = ''; }
+      try { imgs.wireImg = await SCH.svgToPngDataUrl(SCH.buildWiringExportSVG(d, d.result, meta), 1800, 1050); } catch (e) { imgs.wireImg = ''; }
     }
-    buildReportSheet(pipeImg, wireImg, planImg);
-    const imgs = [...$('printSheet').querySelectorAll('img')];
-    await Promise.all(imgs.map(im => (im.decode ? im.decode().catch(() => {}) : Promise.resolve())));
+    if (d.vent && d.vent.items.length) {
+      try { ventRecalc(); imgs.ventImg = VENT.renderVentPng({ prims: doc.basePrims || doc.prims, design: d, meta: isoMeta() }).toDataURL('image/png'); } catch (e) { imgs.ventImg = ''; }
+    }
+    if (d.sleeves && d.sleeves.items.length) {
+      try { const cv = await SLEEVE.renderSleevePng({ prims: doc.basePrims || doc.prims, design: d, meta: isoMeta() }); imgs.sleeveImg = cv.toDataURL('image/png'); } catch (e) { imgs.sleeveImg = ''; }
+    }
+    try { const cv = await ISO.renderIsoPng({ prims: doc.basePrims || doc.prims, design: d, opt: { ...d.iso3d, theme: 'white' }, meta: isoMeta() }); imgs.isoImg = cv.toDataURL('image/png'); } catch (e) { imgs.isoImg = ''; }
+    try { const cv = await DET.renderDetailsPng(detailMeta()); imgs.detailImg = cv.toDataURL('image/png'); } catch (e) { imgs.detailImg = ''; }
+    buildReportSheet(imgs);
+    const imgEls = [...$('printSheet').querySelectorAll('img')];
+    await Promise.all(imgEls.map(im => (im.decode ? im.decode().catch(() => {}) : Promise.resolve())));
     await new Promise(res => setTimeout(res, 60));
     window.__airReportReady = true;
     window.print();
   } catch (e) { toast('종합 설계 보고서 생성 실패: ' + e.message); }
 }
 
-function buildReportSheet(pipeImg, wireImg, planImg) {
-  const s = state.site || {}, t = tk.totals, dv = tk.derived, eq = tk.equipment.qty;
+function buildReportSheet(imgs = {}) {
+  const { pipeImg = '', wireImg = '', planImg = '', ventImg = '', sleeveImg = '', isoImg = '', detailImg = '' } = (imgs && typeof imgs === 'object') ? imgs : {};
+  const s = state.site || {}, t = tk.totals, dv = tk.derived;
   const d = designEnsure();
   const r = d.result && !d.result.error ? d.result : null;
   const chk = V3.computeSystemChecks(d, r);
@@ -1564,18 +2098,34 @@ function buildReportSheet(pipeImg, wireImg, planImg) {
   const w = v => TK.fmtNum(Math.round(v || 0));
   const sp = r ? SCH.wiringSpecs(r) : null;
   const badgeIco = chk.overallClass === 'pass' ? '✅' : chk.overallClass === 'warn' ? '⚠️' : (chk.total ? '❌' : '—');
+
+  /* 도곽(Title Block) — 공사명 · 회사명 · 설계자 · 축척 · 작성일 · 도면명 · 도면번호 · 개정란 */
+  const tbBase = { company: state.tb.company || '다온소프트', siteName: s.name || '현장명 미입력', designer: s.author || state.tb.designer || '-', scale: state.tb.scale || '1:30', date: s.date || '' };
+  const tbHtml = (no, name) => `<aside class="rpt-tb">` +
+    `<div class="tb-co">${esc(tbBase.company)}</div>` +
+    `<div class="tb-blk"><span>공사명 PROJECT</span><b>${esc(tbBase.siteName)}</b></div>` +
+    `<div class="tb-blk"><span>도면명 DRAWING</span><b>${esc(name)}</b></div>` +
+    `<div class="tb-blk"><span>도면번호 DWG NO.</span><b class="tb-no">${esc(no)}</b></div>` +
+    `<div class="tb-row"><div><span>설계자</span><b>${esc(tbBase.designer)}</b></div><div><span>축척</span><b>${esc(tbBase.scale)}</b></div></div>` +
+    `<div class="tb-blk"><span>작성일 DATE</span><b>${esc(tbBase.date)}</b></div>` +
+    `<div class="tb-rev"><span>개정 HISTORY</span><i>REV 0 · ${esc(tbBase.date)} · 최초 작성</i></div>` +
+    `<div class="tb-foot">참고 설계 · 제조사 승인도 확인<br>© ${esc(tbBase.company)}</div>` +
+    `</aside>`;
+  const secStart = (cls = '') => `<section class="rpt-sec ${cls}"><div class="rpt-sheet"><div class="rpt-main">`;
+  const secEnd = (no, name) => `</div>${tbHtml(no, name)}</div></section>`;
+
   let h = `<div class="rpt">`;
 
-  /* ① 표지 · 현장 개요 + 종합 판정 */
-  h += `<section class="rpt-cover">`;
-  h += `<div class="rpt-top"><div class="rpt-brand">다온소프트 <b>DAONSOFT</b></div><div class="rpt-date">작성일 ${esc(s.date || new Date().toISOString().slice(0, 10))}</div></div>`;
-  h += `<div class="rpt-kicker">VRF SYSTEM DESIGN REPORT · 종합 설계 보고서</div>`;
-  h += `<h1 class="rpt-h1">시스템에어컨<br/>종합 설계 보고서</h1>`;
+  /* ⓐ 표지 · 현장 개요 + 종합 판정 */
+  h += `<section class="rpt-cover"><div class="rpt-sheet"><div class="rpt-main">`;
+  h += `<div class="rpt-top"><div class="rpt-brand">${esc(tbBase.company)} <b>DAONSOFT</b></div><div class="rpt-date">작성일 ${esc(s.date || new Date().toISOString().slice(0, 10))}</div></div>`;
+  h += `<div class="rpt-kicker">VRF + VENTILATION SYSTEM DESIGN REPORT · 종합 설계 보고서</div>`;
+  h += `<h1 class="rpt-h1">시스템에어컨 · 환기<br/>종합 설계 보고서</h1>`;
   h += `<div class="rpt-site">${esc(s.name || '현장명 미입력')}</div>`;
   h += `<table class="rpt-meta">
     <tr><th style="width:14%">현장명</th><td style="width:36%">${esc(s.name || '-')}</td><th style="width:14%">고객명</th><td>${esc(s.customer || '-')}</td></tr>
     <tr><th>작성자</th><td>${esc(s.author || '-')}</td><th>작성일</th><td>${esc(s.date || '-')}</td></tr>
-    <tr><th>도면</th><td>${esc(doc ? doc.name : '-')}</td><th>설계 기준</th><td>일반 VRF 공학 기준 1차 설계</td></tr>
+    <tr><th>도면</th><td>${esc(doc ? doc.name : '-')}</td><th>설계 기준</th><td>일반 VRF·환기 공학 기준 1차 설계</td></tr>
     <tr><th>메모</th><td colspan="3">${esc(s.memo || '-')}</td></tr>
   </table>`;
   h += `<div class="rpt-verdict ${chk.overallClass}"><div class="rv-ico">${badgeIco}</div><div class="rv-text"><b>종합 판정 · ${esc(chk.overall)}</b><span>배관 규정 체크 ${chk.total}항목 — 합격 ${chk.pass} · 주의 ${chk.warn} · 초과 ${chk.bad}</span></div></div>`;
@@ -1583,15 +2133,15 @@ function buildReportSheet(pipeImg, wireImg, planImg) {
     ['실내기', r ? `${r.indoor.length}대` : '-'], ['총 냉방용량', r ? `${TK.fmtNum(r.totalKw, 1)} kW` : '-'],
     ['추천 실외기', r ? `${r.odu.hp}HP · ${r.odu.kw}kW` : '-'], ['접속률', r ? `${r.ratio.toFixed(1)}%` : '-'],
     ['냉매배관(편도)', r ? `${(r.lengths.refTotal / 1000).toFixed(1)} m` : '-'], ['Y관', r ? `${r.yCount}개` : '-'],
-    ['유선 리모컨', r ? `${r.remoteCount}개` : '-'], ['추가 냉매', `${TK.fmtNum(chargeKg, 2)} kg`]
+    ['환기 ERV', d.vent && d.vent.result && d.vent.items.length ? `${d.vent.result.counts.erv}대 · ${d.vent.result.totalCmh}CMH` : '-'], ['추가 냉매', `${TK.fmtNum(chargeKg, 2)} kg`]
   ];
   h += `<div class="rpt-kpis">` + kpis.map(([k, v]) => `<div class="rk"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') + `</div>`;
-  h += `<div class="rpt-toc"><b>보고서 구성</b> ① 현장 개요·종합 판정 &nbsp; ② 장비 스케줄 &nbsp; ③ 평면 배치도 &nbsp; ④ 배관 계통도 &nbsp; ⑤ 배선·제어 계통도 &nbsp; ⑥ 배관 규정 체크표 &nbsp; ⑦ 추가 냉매 계산서 &nbsp; ⑧ 견적 총괄표</div>`;
+  h += `<div class="rpt-toc"><b>보고서 구성</b> ① 현장 개요·종합 판정 &nbsp; ② 장비 스케줄 &nbsp; ③ 평면 배치도 &nbsp; ④ 환기(ERV) &nbsp; ⑤ 슬리브·단면도 &nbsp; ⑥ 3D 조감도 &nbsp; ⑦ 배관 계통도 &nbsp; ⑧ 배선·제어 계통도 &nbsp; ⑨ 배관 규정 체크표 &nbsp; ⑩ 표준 설치 상세도 &nbsp; ⑪ 추가 냉매 계산서 &nbsp; ⑫ 견적 총괄표</div>`;
   h += `<div class="rpt-notice">⚠ ${esc(DS.DESIGN_NOTICE)}</div>`;
-  h += `</section>`;
+  h += `</div>${tbHtml('R-00', '표지 · 종합 설계 보고서')}</div></section>`;
 
   /* ① 현장 개요 */
-  h += `<section class="rpt-sec rpt-break"><h2>① 현장 개요 · 종합 판정</h2>`;
+  h += secStart('rpt-break') + `<h2>① 현장 개요 · 종합 판정</h2>`;
   if (r) {
     h += `<table class="rpt-tbl"><tr><th>항목</th><th>값</th><th>항목</th><th>값</th></tr>
       <tr><td>실내기 대수</td><td>${r.indoor.length}대</td><td>총 냉방용량</td><td>${TK.fmtNum(r.totalKw, 1)} kW (${TK.fmtNum(r.totalHP, 1)} HP 환산)</td></tr>
@@ -1603,30 +2153,61 @@ function buildReportSheet(pipeImg, wireImg, planImg) {
       <tr><td>주배관 / 가지배관 경로</td><td colspan="3">ODU 입상 ${(V3.riserLength(r) / 1000).toFixed(1)} m + 트렁크 ${((r.lengths.refMain - V3.riserLength(r)) / 1000).toFixed(1)} m + 가지 ${(r.lengths.refBranch / 1000).toFixed(1)} m</td></tr>
     </table>`;
   } else h += `<div class="rpt-empty">자동 배관 설계 결과 없음 — ① 평면 배치에서 [⚙ 자동 배관 설계 실행] 후 다시 보고서를 생성하세요.</div>`;
-  h += `<div class="rpt-small">※ ${esc(DS.DESIGN_NOTICE)}</div></section>`;
+  h += `<div class="rpt-small">※ ${esc(DS.DESIGN_NOTICE)}</div>` + secEnd('R-01', '현장 개요 · 종합 판정');
 
   /* ② 장비 스케줄 */
-  h += `<section class="rpt-sec"><h2>② 장비 스케줄 (Equipment Schedule)</h2>`;
+  h += secStart() + `<h2>② 장비 스케줄 (Equipment Schedule)</h2>`;
   if (sched.length) {
     h += `<table class="rpt-tbl"><tr><th>번호</th><th>실명</th><th>구분</th><th>타입</th><th class="r">정격 kW</th><th class="r">환산 HP</th><th>모델명</th><th class="r">액관</th><th class="r">가스관</th><th>드레인</th><th>전원</th><th class="r">참고 단가</th></tr>`;
     for (const rw of sched) h += `<tr><td>${esc(rw.no)}</td><td>${esc(rw.room)}</td><td>${esc(rw.kind)}</td><td>${esc(rw.type)}</td><td class="r">${TK.fmtNum(rw.kw, 1)}</td><td class="r">${TK.fmtNum(rw.hp, 1)}</td><td>${esc(rw.model || '-')}</td><td class="r">Φ${rw.liq}</td><td class="r">Φ${rw.gas}</td><td>${esc(rw.drain)}</td><td>${esc(rw.power)}</td><td class="r">${w(rw.price)}</td></tr>`;
     h += `</table>`;
     if (r) h += `<div class="rpt-small">부속: 유선 리모컨 ${r.remoteCount}개 · 중앙제어기 ${r.indoor.length >= 4 ? '1식 (권장)' : '—'} · Y관 ${r.yCount}개 · 실외기 위치 ${esc(V3.oduLocLabel(d.oduLoc))} · 장비 참고 단가 합계 ${w(sched.reduce((a, x) => a + x.price, 0))}원</div>`;
   } else h += `<div class="rpt-empty">장비 스케줄 없음 — 자동 배관 설계 실행 후 생성됩니다.</div>`;
-  h += `</section>`;
+  h += secEnd('R-02', '장비 스케줄');
 
-  /* ③ 평면 배치도 (v3.1 — 화이트 탑뷰 제품 심볼 · 현장 CAD 표기) */
-  h += `<section class="rpt-sec rpt-break"><h2>③ 평면 배치도 (Floor Plan · 제품 탑뷰)</h2>`;
+  /* ③ 평면 배치도 */
+  h += secStart('rpt-break') + `<h2>③ 평면 배치도 (Floor Plan · 제품 탑뷰)</h2>`;
   h += planImg ? `<img class="rpt-img" src="${planImg}" alt="평면 배치도"/>` : `<div class="rpt-empty">평면 배치도 없음 — 자동 배관 설계 실행 후 생성됩니다.</div>`;
-  h += `<div class="rpt-small">화이트 탑뷰 제품 심볼(4WAY·2WAY·1WAY·원형(360)·덕트형·벽걸이·실외기 ODU) · ⬡ 육각 콜아웃(모델명/ID·HP·OAC-n) · 관경 번호 태그(1~6) + 매칭표 · 파랑 기류 화살표 · D:25A 드레인 규격 · Y자 분기관(Y1·Y2…)${d.labelMode === 'direct' ? ' · Φ 관경 직접 표기' : ''}</div></section>`;
+  h += `<div class="rpt-small">화이트 탑뷰 제품 심볼(4WAY·2WAY·1WAY·원형(360)·덕트형·벽걸이·실외기 ODU) · ⬡ 육각 콜아웃(모델명/ID·HP·OAC-n) · 관경 번호 태그(1~6) + 매칭표 · 파랑 기류 화살표 · D:25A 드레인 규격 · Y자 분기관(Y1·Y2…)${d.labelMode === 'direct' ? ' · Φ 관경 직접 표기' : ''}</div>`;
+  h += secEnd('R-03', '평면 배치도');
 
-  /* ④ 배관 계통도 */
-  h += `<section class="rpt-sec rpt-break"><h2>④ 배관 계통도 (Piping Schematic)</h2>`;
+  /* ④ 환기(ERV) */
+  h += secStart('rpt-break') + `<h2>④ 환기(ERV) 평면도 · 실별 풍량 계산</h2>`;
+  h += ventImg ? `<img class="rpt-img" src="${ventImg}" alt="환기 ERV 평면도"/>` : `<div class="rpt-empty">환기 배치 없음 — ⑥ 환기·ERV 서브뷰에서 [🪄 환기 예시 배치]를 실행하세요.</div>`;
+  const vr = d.vent && d.vent.result;
+  if (vr && d.vent.items.length) {
+    h += `<table class="rpt-tbl"><tr><th>실명</th><th class="r">면적(㎡)</th><th>용도(참고)</th><th class="r">인원</th><th class="r">필요 풍량(CMH)</th><th class="r">급기(SA)</th><th class="r">환기(RA)</th></tr>`;
+    for (const rm of vr.rooms) h += `<tr><td>${esc(rm.name)}</td><td class="r">${rm.area}</td><td>${esc(rm.useLabel)}</td><td class="r">${rm.people}</td><td class="r"><b>${rm.cmh.toFixed(1)}</b></td><td class="r">${rm.sa}개</td><td class="r">${rm.ra}개</td></tr>`;
+    h += `<tr class="rv-total"><td><b>합계</b></td><td colspan="3"></td><td class="r"><b>${vr.totalCmh} CMH</b></td><td class="r"><b>${vr.counts.sa}개</b></td><td class="r"><b>${vr.counts.ra}개</b></td></tr></table>`;
+    h += `<div class="rpt-small">ERV: 추천 ${vr.rec.cmh} CMH × ${vr.rec.count}대 · 배치 ${vr.counts.erv}대 (${vr.capacity} CMH, 용량비 ${vr.ratio}%) · 루버 OA ${vr.counts.oa} · EA ${vr.counts.ea} · 덕트 합계 SA ${(vr.lengths.sa / 1000).toFixed(1)}m · RA ${(vr.lengths.ra / 1000).toFixed(1)}m · OA ${(vr.lengths.oa / 1000).toFixed(1)}m · EA ${(vr.lengths.ea / 1000).toFixed(1)}m</div>`;
+  }
+  h += `<div class="rpt-small">⚠ ${esc(VENT.VENT_NOTICE)}</div>` + secEnd('R-04', '환기(ERV) 평면도');
+
+  /* ⑤ 슬리브 · 단면도 */
+  h += secStart('rpt-break') + `<h2>⑤ 층 슬리브 평면도 · 표준 단면도 2종</h2>`;
+  h += sleeveImg ? `<img class="rpt-img" src="${sleeveImg}" alt="슬리브 평면도 및 표준 단면도"/>` : `<div class="rpt-empty">슬리브 없음 — ⑦ 슬리브 서브뷰에서 [🪄 슬리브 자동 추출]을 실행하세요.</div>`;
+  const sls = d.sleeves; const sst = SLEEVE.sleeveStats(sls);
+  if (sst.total) {
+    const datum = SLEEVE.datumOf(doc ? (doc.basePrims || doc.prims) : [], d);
+    h += `<table class="rpt-tbl"><tr><th>번호</th><th>구분</th><th>용도</th><th>규격</th><th class="r">X(m)</th><th class="r">Y(m)</th><th>비고</th></tr>`;
+    for (const it of sls.items) h += `<tr><td><b>${esc(it.no)}</b></td><td>${SLEEVE.sleeveTypeLabel(it.type)}</td><td>${esc(SLEEVE.sleeveUseMeta(it.use).label)}</td><td>${esc(it.spec)}</td><td class="r">${((it.x - datum.x0) / 1000).toFixed(2)}</td><td class="r">${((it.y - datum.y0) / 1000).toFixed(2)}</td><td>${esc(it.src || '')}</td></tr>`;
+    h += `</table><div class="rpt-small">코어타공 ${sst.coreHoles}개소 · 방화실링 ${sst.fireSeals}개소 (자재 산출 자동 반영) · 기준선 (${datum.x0.toFixed(0)}, ${datum.y0.toFixed(0)}) 대비 좌표</div>`;
+  }
+  h += `<div class="rpt-small">⚠ ${esc(SLEEVE.SLEEVE_NOTICE)}</div>` + secEnd('R-05', '슬리브 평면도 · 표준 단면도');
+
+  /* ⑥ 3D 조감도 */
+  h += secStart('rpt-break') + `<h2>⑥ 3D 입체 조감도 (Isometric View)</h2>`;
+  h += isoImg ? `<img class="rpt-img" src="${isoImg}" alt="3D 입체 조감도"/>` : `<div class="rpt-empty">3D 조감도 없음 — 에어컨·환기 배치 후 생성됩니다.</div>`;
+  h += `<div class="rpt-small">무로고 화이트 인포그래픽 · 실내기/실외기 · 냉매 배관(블루) · 전열교환기(ERV) · 급기·외기(SA/OA 민트) · 환기·배기(RA/EA 오렌지) — 참고용 개념도·현장 실측 및 제조사 승인도 확인</div>`;
+  h += secEnd('R-06', '3D 입체 조감도');
+
+  /* ⑦ 배관 계통도 */
+  h += secStart('rpt-break') + `<h2>⑦ 배관 계통도 (Piping Schematic)</h2>`;
   h += pipeImg ? `<img class="rpt-img" src="${pipeImg}" alt="배관 계통도"/>` : `<div class="rpt-empty">배관 계통도 없음 — 자동 배관 설계 실행 후 생성됩니다.</div>`;
-  h += `<div class="rpt-small">각 선분의 라벨은 Φ액관/가스관 관경과 실제 구간 길이(m)를 나타냅니다. 입상 + 트렁크 + 가지배관 합계 = ${r ? (r.lengths.refTotal / 1000).toFixed(1) + ' m' : '-'}</div></section>`;
+  h += `<div class="rpt-small">각 선분의 라벨은 Φ액관/가스관 관경과 실제 구간 길이(m)를 나타냅니다. 입상 + 트렁크 + 가지배관 합계 = ${r ? (r.lengths.refTotal / 1000).toFixed(1) + ' m' : '-'}</div>` + secEnd('R-07', '배관 계통도');
 
-  /* ⑤ 배선 계통도 */
-  h += `<section class="rpt-sec rpt-break"><h2>⑤ 배선·제어 계통도 (Wiring Schematic)</h2>`;
+  /* ⑧ 배선 계통도 */
+  h += secStart('rpt-break') + `<h2>⑧ 배선·제어 계통도 (Wiring Schematic)</h2>`;
   h += wireImg ? `<img class="rpt-img" src="${wireImg}" alt="배선 제어 계통도"/>` : `<div class="rpt-empty">배선 계통도 없음 — 자동 배관 설계 실행 후 생성됩니다.</div>`;
   if (sp) {
     h += `<table class="rpt-tbl"><tr><th>구분</th><th>전원 / 선로</th><th>권장 전선 규격</th><th>추천 차단기 (참고)</th><th>비고</th></tr>
@@ -1636,10 +2217,10 @@ function buildReportSheet(pipeImg, wireImg, planImg) {
       <tr><td>유선 리모컨</td><td>실내기별 1개 · ${sp.n}개</td><td>${sp.remoteWire}</td><td>—</td><td>개별 유선리모컨 (참고)</td></tr>
     </table>`;
   }
-  h += `<div class="rpt-small">⚠ ${esc(sp ? sp.note : '참고 규격 · 전기설비기술기준 현장 확인')} — 모든 전선·차단기 규격은 일반 VRF 참고치입니다.</div></section>`;
+  h += `<div class="rpt-small">⚠ ${esc(sp ? sp.note : '참고 규격 · 전기설비기술기준 현장 확인')} — 모든 전선·차단기 규격은 일반 VRF 참고치입니다.</div>` + secEnd('R-08', '배선·제어 계통도');
 
-  /* ⑥ 배관 규정 체크표 */
-  h += `<section class="rpt-sec rpt-break"><h2>⑥ 배관 규정 체크표 (System Check)</h2>`;
+  /* ⑨ 배관 규정 체크표 */
+  h += secStart('rpt-break') + `<h2>⑨ 배관 규정 체크표 (System Check)</h2>`;
   if (chk.total) {
     h += `<table class="rpt-tbl"><tr><th>No</th><th>점검 항목</th><th class="r">측정값</th><th>기준</th><th>판정</th><th>가장 먼 ID / 비고</th><th>계산식 · 해결 가이드</th></tr>`;
     chk.list.forEach((c, i) => {
@@ -1650,10 +2231,15 @@ function buildReportSheet(pipeImg, wireImg, planImg) {
     h += `</table>`;
     h += `<div class="rpt-verdict ${chk.overallClass} tiny"><div class="rv-ico">${badgeIco}</div><div class="rv-text"><b>${esc(chk.overall)}</b><span>합격 ${chk.pass} · 주의 ${chk.warn} · 초과 ${chk.bad} / 전체 ${chk.total}항목 (⚠️ 주의 = 기준의 90% 이상)</span></div></div>`;
   } else h += `<div class="rpt-empty">규정 체크 결과 없음 — 자동 배관 설계 실행 후 8개 항목을 자동 판정합니다.</div>`;
-  h += `</section>`;
+  h += secEnd('R-09', '배관 규정 체크표');
 
-  /* ⑦ 추가 냉매 계산서 */
-  h += `<section class="rpt-sec"><h2>⑦ 추가 냉매 계산서 (Refrigerant Charge)</h2>`;
+  /* ⑩ 표준 설치 상세도 */
+  h += secStart('rpt-break') + `<h2>⑩ 표준 설치 상세도 4종 (도곽 포함)</h2>`;
+  h += detailImg ? `<img class="rpt-img" src="${detailImg}" alt="표준 설치 상세도 4종"/>` : `<div class="rpt-empty">상세도 이미지 생성 실패 — ⑨ 상세도 서브뷰에서 확인하세요.</div>`;
+  h += `<div class="rpt-small">4WAY 카세트 · 2WAY/1WAY 카세트 · 실외기(ODU) · 전열교환기(ERV) 표준 설치 상세도 (참고 치수 · 제조사 승인도 확인) · 도곽: 공사명 / 회사명 / 설계자 / 축척 / 작성일 / 도면번호 / 개정란</div>` + secEnd('R-10', '표준 설치 상세도');
+
+  /* ⑪ 추가 냉매 계산서 */
+  h += secStart() + `<h2>⑪ 추가 냉매 계산서 (Refrigerant Charge)</h2>`;
   h += `<table class="rpt-tbl"><tr><th>관경</th><th class="r">기준 (g/m)</th><th class="r">비율 (%)</th><th class="r">계통도 액관 길이 (m)</th><th class="r">충전량 (g)</th></tr>`;
   let sumLen = 0;
   for (const row of state.charge.rows) {
@@ -1663,12 +2249,12 @@ function buildReportSheet(pipeImg, wireImg, planImg) {
     h += `<tr><td><b>${esc(row.dia)}</b></td><td class="r">${TK.fmtNum(Number(row.gpm) || 0)}</td><td class="r">${TK.fmtNum(Number(row.ratio) || 0, 1)}</td><td class="r">${TK.fmtNum(Number(row.len) || 0, 1)}</td><td class="r">${TK.fmtNum(Math.round(q))}</td></tr>`;
   }
   h += `<tr class="rv-total"><td colspan="3"><b>합계 (R-410A 추가 충전량)</b></td><td class="r"><b>${TK.fmtNum(sumLen, 1)} m</b></td><td class="r"><b>${TK.fmtNum(chargeKg, 2)} kg</b></td></tr></table>`;
-  h += `<div class="rpt-small">관경별 액관 길이는 배관 계통도(입상 + 트렁크 + 가지배관) 구간에서 자동 집계된 값입니다. g/m 계수는 일반 VRF 참고치 — 제조사 매뉴얼 기준을 확인하세요. (계통도 액관 합계 ${agg.total.toFixed(1)} m)</div></section>`;
+  h += `<div class="rpt-small">관경별 액관 길이는 배관 계통도(입상 + 트렁크 + 가지배관) 구간에서 자동 집계된 값입니다. g/m 계수는 일반 VRF 참고치 — 제조사 매뉴얼 기준을 확인하세요. (계통도 액관 합계 ${agg.total.toFixed(1)} m)</div>` + secEnd('R-11', '추가 냉매 계산서');
 
-  /* ⑧ 견적 총괄표 */
-  h += `<section class="rpt-sec rpt-break"><h2>⑧ 견적 총괄표</h2>`;
+  /* ⑫ 견적 총괄표 */
+  h += secStart('rpt-break') + `<h2>⑫ 견적 총괄표</h2>`;
   h += `<table class="rpt-tbl"><tr><th>항목</th><th class="r">금액 (원)</th></tr>
-    <tr><td>자재비 합계</td><td class="r">${w(t.mat)}</td></tr>
+    <tr><td>자재비 합계 (에어컨 + 환기·슬리브 포함)</td><td class="r">${w(t.mat)}</td></tr>
     <tr><td>노무비 합계</td><td class="r">${w(t.labor)}</td></tr>
     <tr><td>경비 (식대 등)</td><td class="r">${w(t.expense)}</td></tr>
     ${dv.standCost > 0 ? `<tr><td>↳ 실외기 받침대 (자재·노무 합계 포함)</td><td class="r">${w(dv.standCost)}</td></tr>` : ''}
@@ -1677,14 +2263,13 @@ function buildReportSheet(pipeImg, wireImg, planImg) {
     <tr><td>부가세 (${t.vatRate}%)</td><td class="r">${w(t.vat)}</td></tr>
     <tr class="rv-total"><td><b>총 견적 금액 (VAT 포함)</b></td><td class="r"><b>${w(t.grand)} 원</b></td></tr>
   </table>`;
-  h += `<div class="rpt-small">공종별 물량: 냉매배관 ${TK.fmtNum(dv.refPipe, 1)} m · 드레인 ${TK.fmtNum(dv.drainPipe, 1)} m · 전원 ${TK.fmtNum(dv.powerLen, 1)} m · 통신 ${TK.fmtNum(dv.commLen, 1)} m · 덕트 ${TK.fmtNum(dv.ductLen, 1)} m · 행거 ${TK.fmtNum(dv.hangerN)} 세트 · 받침대 ${TK.fmtNum(dv.standQty)}대 · 중장비 ${w(dv.heavyCost)}원 · 추가 냉매 ${TK.fmtNum(chargeKg, 2)} kg</div>`;
-  h += `<div class="rpt-sign">위 설계·견적은 일반 VRF 공학 기준 1차 설계 참고용입니다. 최종 시공·발주 전 제조사 공식 설계 프로그램과 현장 실측·전기설비기술기준 확인 후 확정됩니다.</div>`;
-  h += `<div class="rpt-foot"><span>다온소프트 · DAONSOFT · 사업자등록번호 428-17-02859 · kiyoung762@gmail.com</span><span>에어산출 PRO v3.1 · 모든 도면은 브라우저 안에서만 처리 · GPL-3.0</span></div>`;
-  h += `</section>`;
+  h += `<div class="rpt-small">공종별 물량: 냉매배관 ${TK.fmtNum(dv.refPipe, 1)} m · 드레인 ${TK.fmtNum(dv.drainPipe, 1)} m · 전원 ${TK.fmtNum(dv.powerLen, 1)} m · 통신 ${TK.fmtNum(dv.commLen, 1)} m · 덕트 ${TK.fmtNum(dv.ductLen, 1)} m · 행거 ${TK.fmtNum(dv.hangerN)} 세트 · 받침대 ${TK.fmtNum(dv.standQty)}대 · 중장비 ${w(dv.heavyCost)}원 · 추가 냉매 ${TK.fmtNum(chargeKg, 2)} kg · 품목 ${tk.materials.length}건(환기·슬리브 포함)</div>`;
+  h += `<div class="rpt-sign">위 설계·견적은 일반 VRF·환기 공학 기준 1차 설계 참고용입니다. 최종 시공·발주 전 제조사 공식 설계 프로그램과 현장 실측·전기설비기술기준 확인 후 확정됩니다.</div>`;
+  h += `<div class="rpt-foot"><span>${esc(tbBase.company)} · DAONSOFT · 사업자등록번호 428-17-02859 · kiyoung762@gmail.com</span><span>에어산출 PRO v4.0 · 모든 도면은 브라우저 안에서만 처리 · GPL-3.0</span></div>`;
+  h += secEnd('R-12', '견적 총괄표');
   h += `</div>`;
   $('printSheet').innerHTML = h;
 }
-
 /* ───────────────────── 다운로드 ───────────────────── */
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -1703,6 +2288,7 @@ function applyStateToStaticInputs() {
   $('expenses').value = S.expenses; $('vatRate').value = S.vatRate;
   const site = state.site;
   $('siteName').value = site.name || ''; $('siteCustomer').value = site.customer || ''; $('siteAuthor').value = site.author || ''; $('siteDate').value = site.date || ''; $('siteMemo').value = site.memo || '';
+  if ($('siteCompany')) $('siteCompany').value = site.company || '다온소프트';
   $('chargePrice').value = (state.prices.mat_charge && state.prices.mat_charge.mat) || 25000;
   // viewer options
   ['grid', 'dims', 'labels'].forEach(k => {
@@ -1720,10 +2306,22 @@ function bindEvents() {
   const dz = $('dropzone'), fi = $('fileInput');
   dz.addEventListener('click', () => fi.click());
   dz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); } });
-  fi.addEventListener('change', () => { const f = fi.files && fi.files[0]; fi.value = ''; if (f) handleFile(f); });
+  fi.addEventListener('change', () => { const fs = [...(fi.files || [])]; fi.value = ''; if (fs.length === 1) handleFile(fs[0]); else if (fs.length > 1) handleFileList(fs, { multi: true }); });
   ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('drag'); }));
   ['dragleave', 'dragend'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('drag'); }));
-  dz.addEventListener('drop', (e) => { e.preventDefault(); dz.classList.remove('drag'); const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) handleFile(f); });
+  dz.addEventListener('drop', (e) => { e.preventDefault(); dz.classList.remove('drag'); const fs = e.dataTransfer && e.dataTransfer.files; if (fs && fs.length === 1) handleFile(fs[0]); else if (fs && fs.length > 1) handleFileList(fs, { multi: true }); });
+  if ($('btnDirPick')) $('btnDirPick').addEventListener('click', () => $('dirInput').click());
+  if ($('btnMultiPick')) $('btnMultiPick').addEventListener('click', () => $('multiInput').click());
+  if ($('dirInput')) $('dirInput').addEventListener('change', () => { const fs = [...($('dirInput').files || [])]; $('dirInput').value = ''; if (fs.length) handleFileList(fs, { dir: true }); });
+  if ($('multiInput')) $('multiInput').addEventListener('change', () => { const fs = [...($('multiInput').files || [])]; $('multiInput').value = ''; if (fs.length) handleFileList(fs, { multi: true }); });
+  if ($('multiFileBox')) $('multiFileBox').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-mload]'); if (!btn) return;
+    const rec = multiFiles[Number(btn.dataset.mload)]; if (!rec) return;
+    if (rec.kind === 'dxf' && rec.text) {
+      try { loadDxfText(rec.text, { name: rec.path || rec.name, kind: 'dxf', byteLength: rec.size }); toast(`${rec.name} 도면을 불러왔습니다`, 1600); }
+      catch (err) { setStatus('err', `❌ ${rec.name} 해석 실패: ${err.message}`, ''); }
+    } else if (rec.file) { handleFile(rec.file); }
+  });
   document.querySelectorAll('[data-sample]').forEach(b => b.addEventListener('click', () => loadSample(b.dataset.sample)));
   $('btnDxf').addEventListener('click', downloadDxf);
   $('btnDxf2').addEventListener('click', downloadDxf);
@@ -1830,9 +2428,10 @@ function bindEvents() {
   $('chargePrice').addEventListener('input', () => { const v = Math.max(0, numOr($('chargePrice').value, 0)); if (!state.prices.mat_charge) state.prices.mat_charge = { mat: 0, labor: 0 }; state.prices.mat_charge.mat = v; recompute(); syncPriceCell('mat_charge', 'mat', v); });
 
   // 현장 정보
-  ['siteName', 'siteCustomer', 'siteAuthor', 'siteDate', 'siteMemo'].forEach(id => {
-    const key = { siteName: 'name', siteCustomer: 'customer', siteAuthor: 'author', siteDate: 'date', siteMemo: 'memo' }[id];
-    $(id).addEventListener('input', () => { state.site[key] = $(id).value; saveState(); renderQuoteSummary(); });
+  ['siteName', 'siteCustomer', 'siteAuthor', 'siteDate', 'siteMemo', 'siteCompany'].forEach(id => {
+    if (!$(id)) return;
+    const key = { siteName: 'name', siteCustomer: 'customer', siteAuthor: 'author', siteDate: 'date', siteMemo: 'memo', siteCompany: 'company' }[id];
+    $(id).addEventListener('input', () => { state.site[key] = $(id).value; saveState(); renderQuoteSummary(); if (id === 'siteCompany') { renderDetails(); renderIso3d(); } });
   });
 
   // 단가표
@@ -2043,8 +2642,142 @@ function bindEvents() {
     const pi = e.target.closest('input[data-hp]'); if (pi) pi.value = Math.max(0, numOr(pi.value, 0));
   });
 
+  // ── v4.0 환기(ERV) ──
+  if ($('ventToolSeg')) $('ventToolSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn'); if (!b) return;
+    const d = designEnsure(); d.vent.tool = b.dataset.vtool || 'pan';
+    renderVentUI();
+    if (viewer) viewer.draw();
+    const tips = { pan: '이동/팬', erv: 'ERV 본체 — 도면을 클릭해 위치 지정(1대)', sa: '급기(SA) 디퓨저 — 도면을 클릭해 추가', ra: '환기(RA) 디퓨저 — 도면을 클릭해 추가', oa: '외기(OA) 루버 — 외벽 위치 클릭', ea: '배기(EA) 루버 — 외벽 위치 클릭', delete: '삭제할 환기 장비 클릭' };
+    toast('환기 도구: ' + tips[d.vent.tool], 1200);
+  });
+  if ($('btnVentExample')) $('btnVentExample').addEventListener('click', () => {
+    if (!doc) { toast('먼저 도면을 불러와 주세요'); return; }
+    const d = designEnsure();
+    const res = VENT.suggestVent(d, doc.baseParsed || doc.parsed, doc.basePrims || doc.prims);
+    d.vent.items = res.items; d.vent.rooms = res.rooms; d.vent.ervModel = null; d.vent.tool = 'pan'; d.vent.selId = null;
+    ventRecalc(); refresh(); renderIso3d();
+    toast(`🪄 환기 예시 배치 완료 — ERV ${res.rec.cmh}CMH × ${res.rec.count}대 추천 · 디퓨저/루버 자동 배치`, 2800);
+  });
+  if ($('btnVentRecalc')) $('btnVentRecalc').addEventListener('click', () => { ventRecalc(); refresh(); renderIso3d(); toast('환기 풍량·덕트 라인을 다시 계산했습니다', 1400); });
+  if ($('btnVentClear')) $('btnVentClear').addEventListener('click', () => { const d = designEnsure(); d.vent.items = []; d.vent.result = null; refresh(); renderIso3d(); toast('환기 배치를 초기화했습니다', 1400); });
+  if ($('ventErvModel')) $('ventErvModel').addEventListener('change', () => {
+    const d = designEnsure(); const v = d.vent; const val = $('ventErvModel').value;
+    v.ervModel = val ? Number(val) : null;
+    const erv = v.items.find(i => i.kind === 'erv');
+    if (erv) erv.cmh = v.ervModel || (v.result && v.result.rec.cmh) || 350;
+    ventRecalc(); refresh(); renderIso3d();
+    toast(v.ervModel ? `ERV 모델을 ${v.ervModel} CMH로 변경했습니다` : 'ERV 모델을 자동 추천으로 되돌렸습니다', 1400);
+  });
+  if ($('ventMergeSel')) $('ventMergeSel').addEventListener('change', () => {
+    const d = designEnsure(); d.vent.merged = $('ventMergeSel').value === '1';
+    refresh(); toast(d.vent.merged ? '환기 자재를 에어컨 산출에 합산합니다' : '환기 자재를 산출에서 분리했습니다', 1600);
+  });
+  if ($('ventRoomBody')) $('ventRoomBody').addEventListener('change', (e) => {
+    const inp = e.target.closest('[data-vrf]'); if (!inp) return;
+    const tr = inp.closest('tr[data-vri]'); if (!tr) return;
+    const i = Number(tr.dataset.vri); const d = designEnsure(); const room = d.vent.rooms[i]; if (!room) return;
+    const f = inp.dataset.vrf;
+    if (f === 'name') room.name = inp.value;
+    else if (f === 'area') room.area = Math.max(0, numOr(inp.value, 0));
+    else if (f === 'people') room.people = inp.value === '' ? '' : Math.max(0, numOr(inp.value, 0));
+    else if (f === 'use') room.use = inp.value;
+    ventRecalc(); refresh(); renderIso3d();
+  });
+  if ($('ventList')) {
+    $('ventList').addEventListener('click', (e) => {
+      const del = e.target.closest('[data-vdel]'); if (!del) return;
+      const d = designEnsure(); d.vent.items = d.vent.items.filter(i => i.id !== del.dataset.vdel);
+      ventRecalc(); refresh(); renderIso3d();
+    });
+    $('ventList').addEventListener('change', (e) => {
+      const sel = e.target.closest('select[data-verv]'); if (!sel) return;
+      const d = designEnsure(); const it = d.vent.items.find(x => x.id === sel.dataset.verv); if (!it) return;
+      it.cmh = Number(sel.value); d.vent.ervModel = it.cmh;
+      ventRecalc(); refresh(); renderIso3d();
+    });
+  }
+  if ($('btnVentPng')) $('btnVentPng').addEventListener('click', exportVentPng);
+
+  // ── v4.0 슬리브 ──
+  if ($('sleeveToolSeg')) $('sleeveToolSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn'); if (!b) return;
+    const d = designEnsure(); d.sleeves.tool = b.dataset.stool || 'pan'; if (d.sleeves.tool !== 'move') d.sleeves.selectedId = null;
+    renderSleeveUI();
+    if (viewer) viewer.draw();
+    const tips = { pan: '이동/팬', add: '슬리브 추가 — 도면을 클릭', move: '이동 — 대상 클릭 후 새 위치 클릭', delete: '삭제 — 대상 클릭' };
+    toast('슬리브 도구: ' + tips[d.sleeves.tool], 1200);
+  });
+  if ($('btnSleeveAuto')) $('btnSleeveAuto').addEventListener('click', () => {
+    if (!doc) { toast('먼저 도면을 불러와 주세요'); return; }
+    const d = designEnsure();
+    if (!d.vent.result && d.vent.items.length) ventRecalc();
+    const items = SLEEVE.autoExtractSleeves(d);
+    refresh();
+    if (!items.length) toast('자동 추출할 슬리브 위치가 없습니다 — ① 평면 배치(ODU) 또는 ⑥ 환기 배치(OA/EA 루버)를 먼저 실행하세요', 2800);
+    else toast(`🪄 슬리브 ${items.length}개소 자동 추출 — ${items.map(i => i.no + '(' + i.spec + ')').join(' · ')}`, 3000);
+  });
+  if ($('btnSleeveClear')) $('btnSleeveClear').addEventListener('click', () => { const d = designEnsure(); d.sleeves = SLEEVE.freshSleeveState(); refresh(); toast('슬리브를 초기화했습니다', 1400); });
+  if ($('sleeveBody')) {
+    $('sleeveBody').addEventListener('change', (e) => {
+      const inp = e.target.closest('[data-sf]'); if (!inp) return;
+      const tr = inp.closest('tr[data-si]'); if (!tr) return;
+      const d = designEnsure(); const it = d.sleeves.items.find(x => x.id === tr.dataset.si); if (!it) return;
+      const datum = SLEEVE.datumOf(doc ? (doc.basePrims || doc.prims) : [], d);
+      const f = inp.dataset.sf;
+      if (f === 'type') it.type = inp.value;
+      else if (f === 'use') it.use = inp.value;
+      else if (f === 'spec') it.spec = inp.value;
+      else if (f === 'xm') it.x = Math.round(datum.x0 + numOr(inp.value, 0) * 1000);
+      else if (f === 'ym') it.y = Math.round(datum.y0 + numOr(inp.value, 0) * 1000);
+      refresh();
+    });
+    $('sleeveBody').addEventListener('click', (e) => {
+      const del = e.target.closest('[data-sdel]'); if (!del) return;
+      const d = designEnsure(); d.sleeves.items = d.sleeves.items.filter(i => i.id !== del.dataset.sdel);
+      if (d.sleeves.selectedId === del.dataset.sdel) d.sleeves.selectedId = null;
+      refresh();
+    });
+  }
+  if ($('btnSleevePng')) $('btnSleevePng').addEventListener('click', exportSleevePng);
+
+  // ── v4.0 3D 조감도 ──
+  if ($('isoYaw')) $('isoYaw').addEventListener('input', () => { const d = designEnsure(); d.iso3d.yaw = Number($('isoYaw').value) || 0; renderIso3d(); });
+  if ($('isoZoom')) $('isoZoom').addEventListener('input', () => { const d = designEnsure(); d.iso3d.zoom = Math.max(0.5, Math.min(2, numOr($('isoZoom').value, 1))); renderIso3d(); });
+  if ($('isoThemeSeg')) $('isoThemeSeg').addEventListener('click', (e) => { const b = e.target.closest('.seg-btn'); if (!b) return; const d = designEnsure(); d.iso3d.theme = b.dataset.theme === 'dark' ? 'dark' : 'white'; renderIso3d(); });
+  if ($('isoAcOn')) $('isoAcOn').addEventListener('change', () => { const d = designEnsure(); d.iso3d.showAc = $('isoAcOn').checked; renderIso3d(); });
+  if ($('isoVentOn')) $('isoVentOn').addEventListener('change', () => { const d = designEnsure(); d.iso3d.showVent = $('isoVentOn').checked; renderIso3d(); });
+  if ($('btnIsoPng')) $('btnIsoPng').addEventListener('click', exportIsoPng);
+
+  // ── v4.0 상세도 · 도곽 ──
+  const tbBind = (id, key) => { const el = $(id); if (!el) return; el.addEventListener('change', () => { state.tb[key] = el.value; saveState(); renderDetails(); renderIso3d(); }); };
+  tbBind('tbCompany', 'company'); tbBind('tbDesigner', 'designer'); tbBind('tbScale', 'scale'); tbBind('tbPrefix', 'prefix');
+  if ($('btnDetailsPng')) $('btnDetailsPng').addEventListener('click', exportDetailsPng);
+
+  // ── v4.0 내부 실행내역서 ──
+  const exRateBind = (id, key) => { const el = $(id); if (!el) return; el.addEventListener('input', () => { state.exec.rates[key] = Math.max(0, Math.min(200, numOr(el.value, 0))); recompute(); }); };
+  exRateBind('execMatRate', 'material'); exRateBind('execLaborRate', 'labor'); exRateBind('execExpenseRate', 'expense');
+  if ($('execBody')) $('execBody').addEventListener('change', (e) => {
+    const inp = e.target.closest('input[data-xid]'); if (!inp) return;
+    const id = inp.dataset.xid, f = inp.dataset.xf;
+    if (!state.exec.overrides[id]) state.exec.overrides[id] = {};
+    if (inp.value === '') delete state.exec.overrides[id][f];
+    else state.exec.overrides[id][f] = Math.max(0, numOr(inp.value, 0));
+    if (!Object.keys(state.exec.overrides[id]).length) delete state.exec.overrides[id];
+    recompute();
+  });
+  if ($('btnExecReset')) $('btnExecReset').addEventListener('click', () => { state.exec = EX.defaultExec(); recompute(); toast('기본 실행율(자재 78% · 노무 82% · 실비 100%)로 되돌렸습니다', 1800); });
+  if ($('btnExecXlsx')) $('btnExecXlsx').addEventListener('click', exportExecXlsx);
+  if ($('btnExecPrint')) $('btnExecPrint').addEventListener('click', doExecPrint);
+
   // 설계 캔버스 클릭 (배치·삭제)
   viewer.onClick = onDesignClick;
+  viewer.overlayDraw = (ctx, tf, vw, opt) => {
+    if (!design || curTab !== 'design') return;
+    const d = designEnsure();
+    if (d.subview === 'vent') VENT.drawVentCanvas(ctx, tf, d, d.vent, { fontPx: opt && opt.fontPx || 10.5 });
+    else if (d.subview === 'sleeve') SLEEVE.drawSleeveCanvas(ctx, tf, d, { prims: doc ? (doc.basePrims || doc.prims) : [], fontPx: opt && opt.fontPx || 10.5 });
+  };
 
   // 모달
   const openModal = (id) => { $(id).hidden = false; };
@@ -2096,7 +2829,7 @@ function init() {
 
   // 디버그/검증용 핸들 (읽기 전용 상태 + 테스트 보조)
   window.__air = {
-    version: '3.1.0',
+    version: '4.0.0',
     getState() {
       return {
         ready: !!doc, mode: state.mode, tab: curTab,
@@ -2153,6 +2886,62 @@ function init() {
       };
     },
     loadSample, setMode, activateTab, setSubview: setDesignSubview,
+    ventState() {
+      const d = designEnsure(); const v = d.vent; const r = v.result;
+      return {
+        items: v.items.map(i => ({ ...i })), tool: v.tool, ervModel: v.ervModel, merged: v.merged !== false,
+        rooms: (r ? r.rooms : v.rooms).map(x => ({ ...x })),
+        counts: r ? { ...r.counts } : null, totalCmh: r ? r.totalCmh : 0, rec: r ? r.rec : null,
+        capacity: r ? r.capacity : 0, ratio: r ? r.ratio : 0,
+        lengths: r ? { ...r.lengths } : null, ductByDia: r ? { ...r.ductByDia } : null,
+        routes: r ? {
+          sa: r.routes.sa.polys.length, ra: r.routes.ra.polys.length, oa: r.routes.oa.polys.length, ea: r.routes.ea.polys.length,
+          ortho: (() => {
+            let ok = true;
+            for (const k of ['sa', 'ra', 'oa', 'ea']) for (const p of r.routes[k].polys) for (let i = 1; i < p.length; i++) {
+              const dx = Math.abs(p[i].x - p[i - 1].x), dy = Math.abs(p[i].y - p[i - 1].y);
+              if (dx > 1e-6 && dy > 1e-6) ok = false;
+            }
+            return ok;
+          })()
+        } : null,
+        labels: r ? r.labels.map(l => l.text) : [],
+        canvas: !!document.querySelector('#viewerSlotVent canvas')
+      };
+    },
+    sleeveState() {
+      const d = designEnsure(); const s = d.sleeves; const datum = SLEEVE.datumOf(doc ? (doc.basePrims || doc.prims) : [], d);
+      return { items: s.items.map(i => ({ ...i })), tool: s.tool, selectedId: s.selectedId, stats: SLEEVE.sleeveStats(s), datum, sectionsSvg: !!document.querySelector('#sleeveSections svg'), rows: document.querySelectorAll('#sleeveBody tr[data-si]').length };
+    },
+    isoState() {
+      const d = designEnsure(); const svg = document.querySelector('#isoWrap svg');
+      return { opt: { ...d.iso3d }, svg: !!svg, svgLen: svg ? svg.outerHTML.length : 0, whiteBg: svg ? svg.outerHTML.includes('#F8FAFC') : false };
+    },
+    isoBuildSvg(opt) { return ISO.buildIsoSvg({ prims: doc ? (doc.basePrims || doc.prims) : [], design: designEnsure(), opt: { ...designEnsure().iso3d, ...(opt || {}) }, meta: isoMeta() }); },
+    detailsState() {
+      return { count: document.querySelectorAll('#detailsWrap .detail-card').length, sheets: document.querySelectorAll('#detailsWrap .detail-svg').length, meta: detailMeta(), svgLen: $('detailsWrap') ? $('detailsWrap').innerHTML.length : 0 };
+    },
+    detailsBuild(kind, opt) { return DET.buildDetailSheetSvg(kind, { ...detailMeta(), ...(opt || {}) }); },
+    execState() {
+      const ex = EX.computeExec(tk, state);
+      return {
+        rates: { ...ex.rates }, quoteSubtotal: ex.quoteSubtotal, execTotal: ex.execTotal, netProfit: ex.netProfit, marginPct: ex.marginPct,
+        execRowsCost: ex.execRowsCost, execExpense: ex.execExpense,
+        rows: ex.rows.map(r => ({ id: r.id, qty: r.qty, quoteAmt: r.quoteAmt, execAmt: r.execAmt, margin: r.margin, execMatUnit: r.execMatUnit, execLaborUnit: r.execLaborUnit })),
+        overrides: JSON.parse(JSON.stringify(EX.normalizeExec(state.exec).overrides))
+      };
+    },
+    multiState() {
+      return {
+        count: multiFiles.length, ignored: lastMultiMeta.ignored || 0,
+        files: multiFiles.map(r => ({ name: r.name, path: r.path, kind: r.kind, entities: r.entities, xref: !!r.xref, main: !!r.main, refs: (r.xrefBlocks || []).map(b => b.name) })),
+        banner: ($('xrefBanner') && !$('xrefBanner').hidden) ? $('xrefBanner').innerText : '',
+        listVisible: !!($('multiFileBox') && !$('multiFileBox').hidden), listItems: document.querySelectorAll('#multiFileBox .multi-item').length
+      };
+    },
+    xrefScan(text) { return scanXrefBlocks(text); },
+    docName() { return doc ? doc.name : null; },
+    extraRows() { return tk && tk.extraRows ? tk.extraRows.map(r => ({ id: r.id, name: r.name, qty: r.qty, matAmt: r.matAmt, laborAmt: r.laborAmt })) : []; },
     applySchematicToCharge: (silent) => applySchematicToCharge(!!silent),
     chargeState() {
       return { rows: state.charge.rows.map(r => ({ ...r })), kg: Math.round(state.charge.rows.reduce((s, r) => s + (Number(r.len) || 0) * (Number(r.gpm) || 0), 0)) / 1000 };

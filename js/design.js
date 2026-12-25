@@ -6,8 +6,8 @@
    · 실외기 용량 추천 · 접속률(%) 계산
    · 설계 DXF 엔티티 생성 · 오버레이/PNG 렌더링
    ===================================================================== */
-import { aciInfo } from './dxf.js?v=4';
-import { drawProductTop, drawAirflow } from './symbols.js?v=4';
+import { aciInfo } from './dxf.js?v=5';
+import { drawProductTop, drawAirflow } from './symbols.js?v=5';
 
 /* ─────────────── 상수 ─────────────── */
 /* v3.1 — 2WAY 카세트 신규 추가 (화이트 탑뷰 제품 디자인) */
@@ -67,7 +67,8 @@ export const DESIGN_LAYERS = {
   'AC-IDU': { name: 'AC-IDU', color: 7, linetype: 'CONTINUOUS', desc: '실내기·리모컨' },
   'AC-ODU': { name: 'AC-ODU', color: 7, linetype: 'CONTINUOUS', desc: '실외기' },
   'AC-YBRANCH': { name: 'AC-YBRANCH', color: 5, linetype: 'CONTINUOUS', desc: '분기관(Y관)' },
-  'AC-LABEL': { name: 'AC-LABEL', color: 8, linetype: 'CONTINUOUS', desc: '관경·기기 라벨' }
+  'AC-LABEL': { name: 'AC-LABEL', color: 8, linetype: 'CONTINUOUS', desc: '관경·기기 라벨' },
+  'AC-SLEEVE': { name: 'AC-SLEEVE', color: 3, linetype: 'CONTINUOUS', desc: '층 슬리브 (v4.0)' }
 };
 
 /* 빈 오피스 건축도면 실명 → 예시 배치 규칙 (라벨 좌표 기준 상대 위치 mm) */
