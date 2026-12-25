@@ -38,6 +38,26 @@ export const BLOCK_MAP = Object.fromEntries(BLOCK_TYPES.map(b => [b.id, b]));
 export const DEFAULT_LOSS = { refrigerant: 10, insulation: 10, drain: 10, wire: 15, misc: 5 };
 export const LOSS_LABELS = { refrigerant: '냉매배관', insulation: '보온재', drain: '드레인', wire: '전선', misc: '부자재' };
 
+/* 실외기 받침대 종류 → 품목 id */
+export const STAND_TYPES = [
+  { id: 'vibe', label: '방진가대 (옥상·바닥용)', itemId: 'eq_stand_vibe' },
+  { id: 'wall', label: '벽부형 앵글 세트', itemId: 'eq_stand_wall' },
+  { id: 'hbeam', label: 'H빔 베이스 가대', itemId: 'eq_stand_hbeam' },
+  { id: 'pad', label: '방진고무패드 (4ea/set)', itemId: 'eq_stand_pad' },
+  { id: 'none', label: '사용 안 함 (0)', itemId: null }
+];
+export const STAND_MAP = Object.fromEntries(STAND_TYPES.map(s => [s.id, s]));
+
+/* 중장비 사용료 항목 */
+export const HEAVY_ITEMS = [
+  { id: 'crane', itemId: 'hv_crane', label: '크레인 (25톤 기준·반일/1일)', unit: '회' },
+  { id: 'sky', itemId: 'hv_sky', label: '스카이차 (고소작업차·반일/1일)', unit: '회' },
+  { id: 'ladder', itemId: 'hv_ladder', label: '사다리차 (1회 양중)', unit: '회' },
+  { id: 'carry', itemId: 'hv_carry', label: '양중 인력 (운반)', unit: '인' }
+];
+export const HEAVY_GROUP = '중장비 사용료 (양중·경비)';
+export const STAND_GROUP = '실외기 받침대';
+
 const eq = (id, name, spec, unit, mat, labor, blockType) => ({ id, group: '장비', name, spec, unit, lossKey: null, mat, labor, blockType });
 const it = (id, group, name, spec, unit, lossKey, mat, labor) => ({ id, group, name, spec, unit, lossKey, mat, labor });
 
@@ -54,6 +74,18 @@ export const ITEMS = [
   eq('eq_central', '중앙제어기', '중앙제어', '대', 850000, 150000, 'central'),
   eq('eq_pump', '드레인펌프', '배관 일체형', '개', 220000, 60000, 'pump'),
   eq('eq_erv', '환기장비 (ERV)', '전열교환기', '대', 900000, 300000, 'erv'),
+
+  /* ── 실외기 받침대 (부자재·가대) — 실외기 대수에 자동 연동 ── */
+  it('eq_stand_vibe', '실외기 받침대', '방진가대 (옥상·바닥용)', '실외기 1대당', '대', null, 180000, 60000),
+  it('eq_stand_wall', '실외기 받침대', '벽부형 앵글 세트', '실외기 1대당', '대', null, 95000, 80000),
+  it('eq_stand_hbeam', '실외기 받침대', 'H빔 베이스 가대', '실외기 1대당', '대', null, 350000, 120000),
+  it('eq_stand_pad', '실외기 받침대', '방진고무패드 (4ea/set)', '실외기 1대 세트', '세트', null, 35000, 15000),
+
+  /* ── 중장비 사용료 (양중·경비) ── */
+  it('hv_crane', '중장비 사용료 (양중·경비)', '크레인 (25톤 기준·반일/1일)', '25톤 · 1회', '회', null, 550000, 0),
+  it('hv_sky', '중장비 사용료 (양중·경비)', '스카이차 (고소작업차·반일/1일)', '고소작업차 · 1회', '회', null, 450000, 0),
+  it('hv_ladder', '중장비 사용료 (양중·경비)', '사다리차 (1회 양중)', '사다리차 · 1회', '회', null, 250000, 0),
+  it('hv_carry', '중장비 사용료 (양중·경비)', '양중 인력 (운반)', '운반 인력 · 1인', '인', null, 220000, 0),
 
   it('mat_ref_pipe', '냉매배관', '냉매배관 동관', 'Ø6.35~19.05 (현장 관경별)', 'm', 'refrigerant', 5500, 4000),
   it('mat_ref_insul', '냉매배관', '고무발포 보온재', '19T (13T 선택)', 'm', 'insulation', 2000, 1200),
@@ -99,6 +131,8 @@ export function defaultSettings() {
     spacing: 1.5, hangerMargin: 5,
     coreHoles: 0, fireSeals: 0,
     branchQty: null, equipOverride: {},
+    oduStand: { type: 'vibe', qty: null },
+    heavy: { crane: 0, sky: 0, ladder: 0, carry: 0 },
     expenses: 0, vatRate: 10
   };
 }
@@ -123,7 +157,7 @@ const LAYER_RULES = [
   ['power', ['POWER', 'PWR', 'CV', 'VCTF', '전원', '전기', '전력', 'EL']],
   ['comm', ['COMM', 'CTRL', 'CONTROL', 'SIGNAL', 'RC', '통신', '제어', '리모컨', 'SENSOR']],
   ['duct', ['DUCT', 'FLEX', '덕트', '후렉시블']],
-  ['ignore', ['WALL', 'DIM', 'GRID', 'HATCH', 'TEXT', 'AXIS', 'ARCH', 'COLUMN', 'LEVEL', 'DEFPOINTS', 'SYMBOL', 'FURN', '벽', '치수', '중심', '기둥', '문', '창', '가구', '기호', '라벨', '심볼', '바닥', '천장']]
+  ['ignore', ['WALL', 'DIM', 'GRID', 'HATCH', 'TEXT', 'AXIS', 'ARCH', 'COLUMN', 'LEVEL', 'DEFPOINTS', 'SYMBOL', 'FURN', 'IDU', 'ODU', 'YBRANCH', 'LABEL', '벽', '치수', '중심', '기둥', '문', '창', '가구', '기호', '라벨', '심볼', '바닥', '천장']]
 ];
 
 function kwMatch(name, kw) {
@@ -364,18 +398,40 @@ export function computeTakeoff(parsed, state) {
   push('mat_core', Number(S.coreHoles) || 0, '수동 입력');
   push('mat_fire', Number(S.fireSeals) || 0, '수동 입력');
 
+  // ── 실외기 받침대 (실외기 대수 자동 연동 · 종류/수량 변경 가능) ──
+  const oduCount = Number(eqQty.eq_outdoor) || 0;
+  const stand = S.oduStand || { type: 'vibe', qty: null };
+  const standDef = STAND_MAP[stand.type] || STAND_MAP.vibe;
+  let standQty = 0;
+  if (standDef && standDef.itemId && stand.type !== 'none') {
+    const auto = oduCount;
+    const ov = (stand.qty === null || stand.qty === undefined || stand.qty === '') ? null : Number(stand.qty);
+    standQty = ov !== null && Number.isFinite(ov) ? Math.max(0, ov) : auto;
+    const src = ov !== null ? '직접 입력' : `실외기 ${oduCount}대 자동 연동`;
+    push(standDef.itemId, standQty, `${src} · ${standDef.label}`, 0);
+  }
+
+  // ── 중장비 사용료 (양중·경비) — 수량 × 단가 ──
+  const heavy = S.heavy || {};
+  for (const h of HEAVY_ITEMS) {
+    const q = Math.max(0, Number(heavy[h.id]) || 0);
+    if (q > 0) push(h.itemId, q, `중장비 양중 ${q}${h.unit} × 단가 (경비)`, 0);
+  }
+
   let matTotal = 0, laborTotal = 0;
   for (const r of rows) { matTotal += r.matAmt; laborTotal += r.laborAmt; }
   const expense = Number(S.expenses) || 0;
   const subtotal = matTotal + laborTotal + expense;
   const vat = Math.round(subtotal * (Number(S.vatRate) || 0) / 100);
   const grand = subtotal + vat;
+  const standCost = rows.filter(r => r.group === STAND_GROUP).reduce((s, r) => s + r.matAmt + r.laborAmt, 0);
+  const heavyCost = rows.filter(r => r.group === HEAVY_GROUP).reduce((s, r) => s + r.matAmt, 0);
 
   return {
     mode, groups, agg, L, metersPerUnit, unitLabel: u.label,
-    equipment: { qty: eqQty, indoorTotal, branchAuto, bcount },
+    equipment: { qty: eqQty, indoorTotal, branchAuto, bcount, oduCount },
     blocks,
-    derived: { refPipe, drainPipe, powerLen, commLen, ductLen, refJoints, weldN, totalPipe, hangerN, bolts: hangerN * 2, channel: hangerN * 0.5, drainSockets, chargeKg },
+    derived: { refPipe, drainPipe, powerLen, commLen, ductLen, refJoints, weldN, totalPipe, hangerN, bolts: hangerN * 2, channel: hangerN * 0.5, drainSockets, chargeKg, standQty, standCost, heavyCost },
     materials: rows,
     totals: { mat: matTotal, labor: laborTotal, expense, subtotal, vat, grand, vatRate: Number(S.vatRate) || 0 }
   };

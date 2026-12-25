@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0B1220" />
 <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="./assets/icon-192.png" />
-<link rel="stylesheet" href="./css/app.css" />
+<link rel="stylesheet" href="./css/app.css?v=2" />
 </head>
 <body>
 
@@ -27,6 +27,7 @@
 
 <nav class="tabbar" id="tabbar" aria-label="단계">
   <button class="tab active" data-tab="upload"><i>📐</i><span class="full">도면·업로드</span><span class="short">도면</span></button>
+  <button class="tab" data-tab="design"><i>✨</i><span class="full">자동 설계</span><span class="short">설계</span></button>
   <button class="tab" data-tab="mapping"><i>🗂️</i><span class="full">레이어 매핑</span><span class="short">매핑</span></button>
   <button class="tab" data-tab="takeoff"><i>📋</i><span class="full">자재 산출</span><span class="short">산출</span></button>
   <button class="tab" data-tab="refrigerant"><i>❄️</i><span class="full">냉매·부자재</span><span class="short">냉매</span></button>
@@ -63,6 +64,7 @@
       <button class="btn ghost sm" data-sample="office_floor" id="btnSample1">🏢 오피스 1개층</button>
       <button class="btn ghost sm" data-sample="mixed_shop" id="btnSample2">🏬 상가·회의실 혼합</button>
       <button class="btn ghost sm" data-sample="color_layer0" id="btnSample3">🎨 레이어 0 · 색상 구분</button>
+      <button class="btn ghost sm" data-sample="office_blank" id="btnSample4">🏗️ 빈 오피스 건축도면 (설계용)</button>
     </div>
     <div class="status-row" id="fileStatus">
       <span class="st-dot idle" id="stDot"></span><span id="stText">아직 불러온 도면이 없습니다. 샘플을 누르거나 파일을 올려 주세요.</span>
@@ -116,7 +118,72 @@
   </div>
 </section>
 
-<!-- ══════════════ 2. 레이어 매핑 ══════════════ -->
+<!-- ══════════════ 2. 자동 설계 ══════════════ -->
+<section class="pane" id="pane-design">
+  <div class="card design-head">
+    <h3>✨ 자동 배관 설계 <small>도면 위에 장비를 배치하면 직교 트렁크-브랜치로 자동 설계</small></h3>
+    <div class="notice-badge">① 도면을 클릭해 장비를 배치하거나 <b>🪄 예시 배치 넣기</b> → ② <b>⚙ 자동 배관 설계 실행</b> → ③ <b>⚡ 산출·견적에 자동 반영</b>! <span class="muted">(「빈 오피스 건축도면」 샘플과 궁합이 좋아요)</span></div>
+    <div class="design-tool-row">
+      <div class="seg design-seg" id="designToolSeg" role="tablist" aria-label="설계 도구">
+        <button class="seg-btn active" data-tool="pan">✥ 이동/팬</button>
+        <button class="seg-btn" data-tool="indoor">❄ 실내기 배치</button>
+        <button class="seg-btn" data-tool="outdoor">🏭 실외기 배치</button>
+        <button class="seg-btn" data-tool="delete">🗑 장비 삭제</button>
+      </div>
+    </div>
+    <div class="design-opt-row" id="designIndoorOpts">
+      <label>실내기 종류
+        <select id="designType">
+          <option value="4way">4WAY 카세트</option>
+          <option value="1way">1WAY</option>
+          <option value="round">원형 카세트</option>
+          <option value="duct">덕트형</option>
+          <option value="wall">벽걸이</option>
+        </select>
+      </label>
+      <label>냉방용량 (추천 평수 참고)
+        <select id="designKw"></select>
+      </label>
+      <label>주배관 방향
+        <select id="designTrunkDir">
+          <option value="auto">자동 판단 (가로/세로)</option>
+          <option value="h">가로 주배관</option>
+          <option value="v">세로 주배관</option>
+        </select>
+      </label>
+    </div>
+    <div class="row-actions">
+      <button class="btn accent sm" id="btnDesignExample">🪄 예시 배치 넣기</button>
+      <button class="btn primary sm" id="btnDesignRun">⚙ 자동 배관 설계 실행</button>
+      <button class="btn ghost sm" id="btnDesignUndo">↶ Undo</button>
+      <button class="btn ghost sm" id="btnDesignClear">전체 초기화</button>
+    </div>
+    <div class="design-hint" id="designHint">도면 없음 — ① 도면·업로드 탭에서 「🏗️ 빈 오피스 건축도면 (설계용)」 샘플을 불러오세요.</div>
+  </div>
+
+  <div id="viewerSlot3" class="viewer-slot"></div>
+
+  <div class="card design-result-card" id="designResultCard">
+    <h3>📊 자동 설계 결과 <small id="designResultSub">아직 설계 전</small></h3>
+    <div id="designSummary" class="design-summary"><div class="empty">장비를 배치하고 [⚙ 자동 배관 설계 실행]을 누르면 추천 실외기·접속률·관경이 여기에 표시됩니다.</div></div>
+    <div id="designRatioBox"></div>
+    <div id="designScheduleWrap"></div>
+    <div id="designNotice" class="warn-note" hidden></div>
+    <div class="row-actions design-actions">
+      <button class="btn accent" id="btnDesignApply">⚡ 산출·견적에 자동 반영</button>
+      <button class="btn primary" id="btnDesignDxf">📐 설계 도면 .DXF 다운로드</button>
+      <button class="btn ghost" id="btnDesignPng">🖼️ 설계 도면 PNG 저장</button>
+    </div>
+    <div class="design-applied" id="designApplied" hidden></div>
+  </div>
+
+  <div class="card">
+    <h3>🧰 배치된 장비 <small id="designListSub"></small></h3>
+    <div id="designList" class="design-list"><div class="empty">배치된 장비가 없습니다. 도면 위를 클릭해 실내기·실외기를 배치하세요.</div></div>
+  </div>
+</section>
+
+<!-- ══════════════ 3. 레이어 매핑 ══════════════ -->
 <section class="pane" id="pane-mapping">
   <div class="card mapping-head">
     <div class="notice-badge" id="groupBadge">💡 레이어가 안 나뉘어 있어도 「색상별」·「선종류별」로 전환해 바로 산출할 수 있어요.</div>
@@ -220,6 +287,31 @@
       <label>Y관 수량 <small id="branchAutoHint"></small><input type="number" id="branchQty" min="0" step="1" inputmode="numeric" placeholder="자동" /></label>
     </div>
     <div class="derived-chips" id="branchInfo"></div>
+  </div>
+  <div class="card" id="standHeavyCard">
+    <h3>🏗️ 실외기 받침대 · 중장비 양중 <small>실외기 대수 자동 연동 · 참고 단가</small></h3>
+    <div class="grid2">
+      <label>실외기 받침대 종류
+        <select id="standType">
+          <option value="vibe">방진가대 (옥상·바닥용)</option>
+          <option value="wall">벽부형 앵글 세트</option>
+          <option value="hbeam">H빔 베이스 가대</option>
+          <option value="pad">방진고무패드 (4ea/set)</option>
+          <option value="none">사용 안 함 (0)</option>
+        </select>
+      </label>
+      <label>받침대 수량 <small id="standAutoHint"></small><input type="number" id="standQty" min="0" step="1" inputmode="numeric" placeholder="자동" /></label>
+    </div>
+    <div class="derived-chips" id="standInfo"></div>
+    <h4>중장비 사용료 (양중 · 경비) <small>수량 입력 시 즉시 총 견적 반영</small></h4>
+    <div class="table-wrap">
+      <table class="heavy-table">
+        <thead><tr><th>장비</th><th class="r">수량 (회/일/인)</th><th class="r">단가 (원)</th><th class="r">금액 (원)</th></tr></thead>
+        <tbody id="heavyBody"></tbody>
+      </table>
+    </div>
+    <div class="derived-chips" id="heavyInfo" style="margin-top:8px"></div>
+    <div class="warn-note">위 단가는 <b>참고 단가</b> — 실제 매입가·견적가 입력 권장(단가표에서도 수정 가능). 받침대·중장비 금액은 자재·노무 합계에 포함되어 부가세·총 견적에 바로 반영됩니다.</div>
   </div>
 </section>
 
@@ -337,10 +429,11 @@
     <div class="modal-head"><h3>❔ 에어산출 PRO 사용법</h3><button class="modal-x" data-close="modalHelp">✕</button></div>
     <div class="modal-body">
       <ol class="help-steps">
-        <li><b>도면·업로드</b> — .DWG를 올리면 브라우저 안에서 DXF로 자동 변환해 산출합니다. 변환된 .DXF도 내려받을 수 있습니다. .DXF는 바로 해석합니다.</li>
+        <li><b>도면·업로드</b> — .DWG를 올리면 브라우저 안에서 DXF로 자동 변환해 산출합니다. 변환된 .DXF도 내려받을 수 있습니다. .DXF는 바로 해석합니다. 내장 샘플 4종(설계용 빈 오피스 건축도면 포함).</li>
+        <li><b>자동 설계</b> — 건축 도면 위에 실내기(4WAY·1WAY·원형·덕트·벽걸이 + 냉방용량)와 실외기를 클릭 배치하고 <b>자동 배관 설계 실행</b>을 누르면 직교 트렁크-브랜치 배관(냉매·드레인·전원·통신)·Y관·관경 라벨·추천 실외기 용량·접속률을 자동으로 설계합니다. <b>산출·견적에 자동 반영</b> → 설계 DXF·PNG 저장.</li>
         <li><b>레이어 매핑</b> — 레이어 이름(또는 <b>색상별 · 선종류별</b>)로 묶인 그룹을 냉매배관 / 드레인 / 전원 / 통신 / 덕트 / 제외 중 어디인지 지정합니다. 행을 누르면 도면에서 강조됩니다.</li>
         <li><b>자재 산출</b> — 실내기 수직 입상 · 할증률 · 지지 간격을 바꾸면 물량이 즉시 다시 계산됩니다.</li>
-        <li><b>냉매·부자재</b> — 관경별 길이를 넣으면 추가 냉매 충전량(kg)을 계산합니다. 코어타공·방화실링·Y관 수량도 여기서 조정합니다.</li>
+        <li><b>냉매·부자재</b> — 관경별 길이를 넣으면 추가 냉매 충전량(kg)을 계산합니다. 코어타공·방화실링·Y관 수량, <b>실외기 받침대(종류·수량)</b>·<b>중장비 사용료(크레인·스카이차·사다리차·양중 인력)</b>도 여기서 조정합니다.</li>
         <li><b>내역·내보내기</b> — 현장 정보와 단가를 넣고 엑셀(.xlsx · 3시트) / CSV / A4 인쇄(PDF)로 저장합니다.</li>
       </ol>
       <p class="muted">※ 기본 단가는 <b>참고 단가</b>입니다. 실제 매입가·노무비를 입력해 주세요. 모든 계산은 이 브라우저 안에서만 이루어지며 도면은 외부로 전송되지 않습니다. 입력값은 이 기기의 브라우저 저장소(localStorage)에 자동 저장됩니다.</p>
@@ -354,6 +447,6 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="./vendor/xlsx.full.min.js"></script>
-<script type="module" src="./js/app.js"></script>
+<script type="module" src="./js/app.js?v=2"></script>
 </body>
 </html>

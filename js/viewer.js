@@ -2,7 +2,8 @@
    에어산출 PRO — 인터랙티브 도면 뷰어 (Canvas 2D)
    줌 · 팬 · 전체맞춤 · 그리드 · 치수선 · 라벨 · 레이어/그룹 하이라이트 · 두 점 실측
    ===================================================================== */
-import { bulgeArc, ltStyle } from './dxf.js';
+import { bulgeArc, ltStyle } from './dxf.js?v=2';
+import { drawDesign } from './design.js?v=2';
 
 const BG = '#0B1220';
 const GRID = 'rgba(56,189,248,0.07)';
@@ -35,6 +36,11 @@ export class CadViewer {
     this.hidden = new Set();
     this.pickPts = [];
     this.onPick = null;
+    this.onClick = null;          // 일반 클릭(설계 도구)
+    this.design = null;           // { items:[...] }
+    this.designResult = null;     // computeRouting 결과
+    this.designMode = false;      // 설계 탭에서 원본 도면 가라앉춤
+    this.selDesignId = null;
     this.pointers = new Map();
     this._pinch = null;
     this._dragging = false;
@@ -81,12 +87,16 @@ export class CadViewer {
       if (this.pointers.size < 2) this._pinch = null;
       if (this._dragging && this.pointers.size === 0) {
         this._dragging = false;
-        if (!this._moved && this.pickMode) {
+        if (!this._moved) {
           const r = canvas.getBoundingClientRect();
           const p = this.screenToWorld(ev.clientX - r.left, ev.clientY - r.top);
-          this.pickPts.push(p); if (this.pickPts.length > 2) this.pickPts = [p];
-          if (this.onPick) this.onPick(this.pickPts.slice());
-          this.draw();
+          if (this.pickMode) {
+            this.pickPts.push(p); if (this.pickPts.length > 2) this.pickPts = [p];
+            if (this.onPick) this.onPick(this.pickPts.slice());
+            this.draw();
+          } else if (this.onClick) {
+            this.onClick(p, ev);
+          }
         }
       }
     };
@@ -166,6 +176,9 @@ export class CadViewer {
   setMode(mode) { this.mode = mode; this.draw(); }
   setOption(k, v) { this.opt[k] = v; this.draw(); }
   setPickMode(on) { this.pickMode = !!on; if (!on) this.pickPts = []; this.draw(); }
+  setDesign(design, result) { this.design = design || null; this.designResult = result || null; this.draw(); }
+  setDesignMode(on) { this.designMode = !!on; this.draw(); }
+  setDesignSel(id) { this.selDesignId = id || null; this.draw(); }
 
   primKey(p) {
     if (this.mode === 'color') return 'C:' + p.ck;
@@ -229,7 +242,8 @@ export class CadViewer {
       if (p.type === 'text' && !this.opt.labels) continue;
       if (this.hidden && this.hidden.has(this.primKey(p))) continue;
       const hi = !this.highlight || this.primKey(p) === this.highlight;
-      ctx.globalAlpha = this.highlight ? (hi ? 1 : 0.14) : 1;
+      const baseAlpha = this.designMode ? 0.6 : 1;
+      ctx.globalAlpha = (this.highlight ? (hi ? 1 : 0.14) : 1) * baseAlpha;
       const col = hi && this.highlight ? lift(p.hex) : lift(p.hex);
       ctx.strokeStyle = col; ctx.fillStyle = col;
       ctx.lineWidth = hi && this.highlight ? 2.4 : 1.15;
@@ -283,6 +297,12 @@ export class CadViewer {
       ctx.setLineDash([]);
       for (const q of pts) { ctx.beginPath(); ctx.arc(q.x, q.y, 5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#0B1220'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.strokeStyle = '#FACC15'; ctx.lineWidth = 2; }
       ctx.restore();
+    }
+
+    // 설계 오버레이 (자동 배관 설계)
+    if (this.design) {
+      const tf = { scale: S, sx, sy, w: this.w, h: this.h };
+      try { drawDesign(ctx, tf, this.design, this.designResult, { selId: this.selDesignId, minSymPx: 24, fontPx: 10.5, pillPx: 9 }); } catch (e) { /* 렌더 오류로 도면 표시가 막히지 않게 */ }
     }
 
     // 스케일 바
