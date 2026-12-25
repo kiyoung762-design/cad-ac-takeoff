@@ -268,7 +268,8 @@ export function computeRouting(items, opts = {}) {
   }
   // 가지
   for (const a of sorted.slice().sort((p, q) => p.bu - q.bu)) {
-    const mid = P(a.bu, (a.vEdge + T) / 2);
+    /* v3.1 — 가지 관경 태그는 실내기 쪽(40%)에 배치해 트렁크·서비스 헤드와 겹침 방지 */
+    const mid = P(a.bu, a.vEdge + (T - a.vEdge) * 0.40);
     labels.push({ x: mid.x, y: mid.y, text: diaText(a.dia), liq: a.dia.liq, gas: a.dia.gas, cap: a.kw, kind: 'branch', len: Math.abs(T - a.vEdge) });
     schedule.push({ kind: '가지배관', pos: `IDU@${dir === 'h' ? 'X ' + Math.round(a.u) : 'Y ' + Math.round(a.u)}`, len: Math.abs(T - a.vEdge), cap: a.kw, dia: a.dia });
   }
@@ -843,6 +844,7 @@ export function drawDesign(ctx, tf, design, result, opt = {}) {
     const mode = design.labelMode === 'direct' ? 'direct' : 'cad';
     const F = opt.pillPx || fontPx - 0.5;
     const compact = opt.compact != null ? opt.compact : (tf.w != null && tf.w < 600);
+    let bi = 0;
     for (const l of result.labels) {
       const px = tf.sx(l.x), py = tf.sy(l.y);
       let x = px, y = py;
@@ -852,7 +854,10 @@ export function drawDesign(ctx, tf, design, result, opt = {}) {
         else { if (result.dir === 'h') y -= F * 1.6; else x -= F * 3.5; }
       } else if (l.kind === 'branch') {
         if (compact && (l.len || 0) * S < 64) continue;
-        if (mode === 'cad') { if (result.dir === 'h') x += F * 1.55; else y -= F * 1.8; }
+        if (mode === 'cad') {
+          const sd = (bi % 2 === 0) ? 1 : -1; bi++;          // 가지 태그 좌우(상하) 번갈아 배치
+          if (result.dir === 'h') x += sd * F * 1.55; else y += sd * F * 1.8;
+        }
       } else {
         if (mode === 'cad') { if (result.dir === 'h') x += F * 2.4; else y -= F * 1.9; }
         else { if (result.dir === 'h') x += F * 4.2; else y -= F * 1.7; }
