@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>에어산출 PRO — 시스템에어컨 DWG·DXF 자재 산출 (다온소프트)</title>
+<meta name="description" content="DWG·DXF 도면을 올리면 브라우저 안에서 바로 변환·분석해 시스템에어컨 냉매배관·드레인·전원·통신 물량과 견적을 산출합니다. 레이어가 없어도 색상별·선종류별로 묶어 산출." />
+<meta name="theme-color" content="#0B1220" />
+<link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="./assets/icon-192.png" />
+<link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+
+<header class="app-header">
+  <div class="brand">
+    <img src="./assets/icon.svg" alt="" class="brand-logo" width="38" height="38" />
+    <div class="brand-text">
+      <h1>에어산출 <em>PRO</em></h1>
+      <p>시스템에어컨 DWG·DXF 자재 산출 · 다온소프트</p>
+    </div>
+  </div>
+  <div class="header-spacer"></div>
+  <button class="hdr-btn" id="btnHelp" title="도움말">❔ 도움말</button>
+  <button class="hdr-btn" id="btnLicense" title="라이선스 고지">⚖ GPL 고지</button>
+</header>
+
+<nav class="tabbar" id="tabbar" aria-label="단계">
+  <button class="tab active" data-tab="upload"><i>📐</i><span class="full">도면·업로드</span><span class="short">도면</span></button>
+  <button class="tab" data-tab="mapping"><i>🗂️</i><span class="full">레이어 매핑</span><span class="short">매핑</span></button>
+  <button class="tab" data-tab="takeoff"><i>📋</i><span class="full">자재 산출</span><span class="short">산출</span></button>
+  <button class="tab" data-tab="refrigerant"><i>❄️</i><span class="full">냉매·부자재</span><span class="short">냉매</span></button>
+  <button class="tab" data-tab="quote"><i>💼</i><span class="full">내역·내보내기</span><span class="short">내보내기</span></button>
+</nav>
+
+<div class="kpi-strip" id="kpiStrip">
+  <div class="kpi-main">
+    <span class="kpi-label">총 견적 금액 <small>(VAT 포함)</small></span>
+    <strong id="kpiTotal">0원</strong>
+  </div>
+  <div class="kpi-sub">
+    <span id="kpiEquip">실내기 0대</span>
+    <span class="dot">·</span>
+    <span id="kpiPipe">배관 0 m</span>
+    <span class="dot">·</span>
+    <span id="kpiItems">품목 0</span>
+  </div>
+</div>
+
+<main id="main">
+
+<!-- ══════════════ 1. 도면·업로드 ══════════════ -->
+<section class="pane active" id="pane-upload">
+  <div class="card upload-card">
+    <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="CAD 파일 업로드 (.DWG .DXF)">
+      <div class="dz-icon">📐</div>
+      <div class="dz-title">CAD 파일을 여기로 끌어다 놓거나 <u>눌러서 선택</u></div>
+      <div class="dz-sub">.DWG <b>→ DXF 자동 변환</b> · .DXF 직접 해석 · 파일은 브라우저 밖으로 나가지 않습니다</div>
+      <input type="file" id="fileInput" accept=".dwg,.dxf,.DWG,.DXF" hidden />
+    </div>
+    <div class="sample-row">
+      <span class="sample-label">내장 샘플</span>
+      <button class="btn ghost sm" data-sample="office_floor" id="btnSample1">🏢 오피스 1개층</button>
+      <button class="btn ghost sm" data-sample="mixed_shop" id="btnSample2">🏬 상가·회의실 혼합</button>
+      <button class="btn ghost sm" data-sample="color_layer0" id="btnSample3">🎨 레이어 0 · 색상 구분</button>
+    </div>
+    <div class="status-row" id="fileStatus">
+      <span class="st-dot idle" id="stDot"></span><span id="stText">아직 불러온 도면이 없습니다. 샘플을 누르거나 파일을 올려 주세요.</span>
+    </div>
+    <div class="status-detail" id="fileDetail"></div>
+    <div class="engine-row">
+      <span class="engine-chip" id="engineStatus">⚙ 변환 엔진 (libredwg WASM): 대기 중</span>
+      <button class="btn accent sm" id="btnDxf" hidden>⬇ 변환된 .DXF 다운로드</button>
+    </div>
+  </div>
+
+  <div id="viewerSlot1" class="viewer-slot"></div>
+
+  <div class="card">
+    <h3>📏 단위 · 축척 보정 <small>도면 단위와 실척을 맞춥니다</small></h3>
+    <div class="grid2">
+      <label>도면 단위
+        <select id="unitSel">
+          <option value="mm">mm (밀리미터) — 기본</option>
+          <option value="cm">cm (센티미터)</option>
+          <option value="m">m (미터)</option>
+          <option value="inch">inch (인치)</option>
+        </select>
+      </label>
+      <label>도면 축척
+        <select id="scaleSel">
+          <option value="1">1 : 1</option>
+          <option value="50">1 : 50</option>
+          <option value="100">1 : 100</option>
+          <option value="200">1 : 200</option>
+          <option value="custom">직접 입력</option>
+        </select>
+      </label>
+    </div>
+    <div class="grid2" id="scaleCustomRow" hidden>
+      <label>축척 배율 (1 : <b id="scaleMulPreview">1</b>)<input type="number" id="scaleCustom" min="0.0001" step="1" value="1" /></label>
+    </div>
+    <div class="unit-info" id="unitInfo"></div>
+    <div class="calib-box">
+      <div class="calib-head">🎯 두 점 실측 보정 <small>(도면 위 두 점을 찍고 실제 거리를 입력하면 축척이 자동 보정됩니다)</small></div>
+      <button class="btn ghost" id="btnPick">📏 두 점 실측 시작</button>
+      <div class="calib-panel" id="calibPanel" hidden>
+        <div class="calib-meas">도면에서 잰 거리: <b id="calibMeasured">0 m</b></div>
+        <div class="calib-input">
+          <label>실제 거리 (m)<input type="number" id="calibActual" min="0.01" step="0.1" placeholder="예: 10" /></label>
+          <button class="btn primary sm" id="btnApplyCalib">보정 적용</button>
+        </div>
+      </div>
+      <div class="calib-result-row"><div class="calib-result" id="calibResult">보정 계수 ×1.000 (보정 없음)</div><button class="btn ghost sm" id="btnResetCalib" hidden>↺ 보정 해제</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════ 2. 레이어 매핑 ══════════════ -->
+<section class="pane" id="pane-mapping">
+  <div class="card mapping-head">
+    <div class="notice-badge" id="groupBadge">💡 레이어가 안 나뉘어 있어도 「색상별」·「선종류별」로 전환해 바로 산출할 수 있어요.</div>
+    <div class="seg" id="modeToggle" role="tablist" aria-label="그룹핑 기준">
+      <button class="seg-btn active" data-mode="layer">레이어별</button>
+      <button class="seg-btn" data-mode="color">색상별 (Color)</button>
+      <button class="seg-btn" data-mode="linetype">선종류별 (Linetype)</button>
+    </div>
+    <div class="map-summary" id="mapSummary"></div>
+  </div>
+  <div id="viewerSlot2" class="viewer-slot sticky"></div>
+  <div class="card">
+    <h3>그룹 목록 <small id="groupModeLabel">레이어별</small></h3>
+    <p class="hint">행을 누르면 도면에서 밝게 강조됩니다. 드롭다운으로 공종을 바꾸면 자재·금액이 바로 다시 계산됩니다.</p>
+    <div id="groupList" class="group-list"></div>
+  </div>
+  <div class="card">
+    <h3>🔣 블록(심볼) 인식 <small>블록 이름으로 자동 판별</small></h3>
+    <p class="hint">실내기·실외기·분기관·리모컨 등을 블록 이름으로 자동 판별했습니다. 틀리면 드롭다운으로 바꾸세요.</p>
+    <div id="blockList" class="block-list"></div>
+  </div>
+</section>
+
+<!-- ══════════════ 3. 자재 산출 ══════════════ -->
+<section class="pane" id="pane-takeoff">
+  <div class="card">
+    <h3>⚙️ 현장 디테일 보정 <small>수직 입상 · 할증률 — 바꾸는 즉시 반영</small></h3>
+    <div class="grid2">
+      <label>실내기 1대당 냉매배관 수직 입상 (m)<input type="number" id="vRef" step="0.1" min="0" inputmode="decimal" /></label>
+      <label>실내기 1대당 드레인 수직 길이 (m)<input type="number" id="vDrain" step="0.1" min="0" inputmode="decimal" /></label>
+      <label>전원·통신선 여유장 (m / 대)<input type="number" id="wireSlack" step="0.1" min="0" inputmode="decimal" /></label>
+      <label>실외기 ~ 입상 배관 추가 (m)<input type="number" id="outdoorExtra" step="0.1" min="0" inputmode="decimal" /></label>
+    </div>
+    <h4>할증률 (Loss %)</h4>
+    <div class="grid5">
+      <label>냉매배관<input type="number" id="loss_refrigerant" step="1" min="0" inputmode="decimal" /></label>
+      <label>보온재<input type="number" id="loss_insulation" step="1" min="0" inputmode="decimal" /></label>
+      <label>드레인<input type="number" id="loss_drain" step="1" min="0" inputmode="decimal" /></label>
+      <label>전선<input type="number" id="loss_wire" step="1" min="0" inputmode="decimal" /></label>
+      <label>부자재<input type="number" id="loss_misc" step="1" min="0" inputmode="decimal" /></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>🔧 장비 수량 <small>블록 자동 감지 · 직접 수정 가능</small></h3>
+    <div id="equipBox" class="equip-box"></div>
+  </div>
+
+  <div class="card">
+    <h3>📋 자재 산출 내역</h3>
+    <div class="derived-chips" id="derivedChips"></div>
+    <div class="table-wrap">
+      <table class="mat-table" id="matTable">
+        <thead><tr>
+          <th>구분</th><th>품명</th><th>규격</th><th>단위</th><th class="r">순수량</th><th class="r">할증</th><th class="r">산출수량</th><th class="r">자재단가</th><th class="r">자재금액</th><th class="r">노무단가</th><th class="r">노무금액</th>
+        </tr></thead>
+        <tbody id="matBody"><tr><td colspan="11" class="empty">도면을 불러오면 여기에 자재가 산출됩니다.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card totals-card" id="totalsBox"></div>
+</section>
+
+<!-- ══════════════ 4. 냉매·부자재 ══════════════ -->
+<section class="pane" id="pane-refrigerant">
+  <div class="card">
+    <h3>❄️ 추가 냉매 충전량 계산기</h3>
+    <p class="hint">액관 관경별 길이 × g/m 합계로 추가 냉매(R-410A)를 계산합니다. g/m 기준값은 제조사 매뉴얼에 따라 수정하세요.</p>
+    <div class="table-wrap">
+      <table class="charge-table">
+        <thead><tr><th>관경</th><th class="r">기준 (g/m)</th><th class="r">비율 %</th><th class="r">길이 (m)</th><th class="r">충전량 (g)</th></tr></thead>
+        <tbody id="chargeBody"></tbody>
+      </table>
+    </div>
+    <div class="row-actions">
+      <button class="btn ghost sm" id="btnAutoDist">⚡ 냉매배관 총길이 자동 배분</button>
+      <button class="btn ghost sm" id="btnChargeClear">길이 비우기</button>
+    </div>
+    <div class="charge-result">
+      <div class="cr-main"><span>총 추가 충전량</span><b id="chargeTotal">0.00 kg</b></div>
+      <label class="cr-price">냉매 단가 (원/kg)<input type="number" id="chargePrice" step="1000" min="0" inputmode="numeric" /></label>
+    </div>
+    <div class="warn-note">⚠️ 제조사 매뉴얼 기준 참고치 · 현장 최종 확인 필수. 실제 충전량은 배관 길이·관경·실내외기 조합에 따라 메이커 산정표를 우선하세요.</div>
+  </div>
+
+  <div class="card">
+    <h3>🔩 행거 · 전산볼트 · 찬넬</h3>
+    <div class="grid2">
+      <label>지지 간격 (m)<input type="number" id="spacing" step="0.1" min="0.2" inputmode="decimal" /></label>
+      <label>여유율 (%)<input type="number" id="hangerMargin" step="1" min="0" inputmode="decimal" /></label>
+    </div>
+    <div class="derived-chips" id="hangerInfo"></div>
+  </div>
+
+  <div class="card">
+    <h3>🧱 코어타공 · 방화실링 · 분기관</h3>
+    <div class="grid3">
+      <label>코어타공 (개소)<input type="number" id="coreHoles" min="0" step="1" inputmode="numeric" /></label>
+      <label>방화실링 (개소)<input type="number" id="fireSeals" min="0" step="1" inputmode="numeric" /></label>
+      <label>Y관 수량 <small id="branchAutoHint"></small><input type="number" id="branchQty" min="0" step="1" inputmode="numeric" placeholder="자동" /></label>
+    </div>
+    <div class="derived-chips" id="branchInfo"></div>
+  </div>
+</section>
+
+<!-- ══════════════ 5. 내역·내보내기 ══════════════ -->
+<section class="pane" id="pane-quote">
+  <div class="card">
+    <h3>🏢 현장 정보</h3>
+    <div class="grid2">
+      <label>현장명<input id="siteName" type="text" placeholder="예: OO빌딩 5층 사무실" /></label>
+      <label>고객명<input id="siteCustomer" type="text" /></label>
+      <label>작성자<input id="siteAuthor" type="text" /></label>
+      <label>작성일<input id="siteDate" type="date" /></label>
+    </div>
+    <label class="full">메모<textarea id="siteMemo" rows="2" placeholder="현장 조건, 특이사항..."></textarea></label>
+    <div class="grid2">
+      <label>경비 (식대 등, 원)<input type="number" id="expenses" step="10000" min="0" inputmode="numeric" /></label>
+      <label>부가세율 (%)<input type="number" id="vatRate" step="1" min="0" inputmode="decimal" /></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>📊 견적 총괄</h3>
+    <div id="quoteSummary"></div>
+  </div>
+
+  <div class="card">
+    <h3>💲 단가표 <small>참고 단가 — 실제 매입가 입력 권장</small></h3>
+    <div class="table-wrap">
+      <table class="price-table">
+        <thead><tr><th>품명</th><th>규격</th><th>단위</th><th class="r">자재단가 (원)</th><th class="r">노무단가 (원)</th></tr></thead>
+        <tbody id="priceBody"></tbody>
+      </table>
+    </div>
+    <div class="row-actions"><button class="btn ghost sm" id="btnResetPrices">↺ 기본 참고 단가로 되돌리기</button></div>
+  </div>
+
+  <div class="card export-card">
+    <h3>📤 내보내기</h3>
+    <div class="export-grid">
+      <button class="btn primary" id="btnXlsx">📊 엑셀 (.xlsx) 다운로드</button>
+      <button class="btn ghost" id="btnCsv">📄 CSV (UTF-8) 다운로드</button>
+      <button class="btn ghost" id="btnPrint">🖨 A4 인쇄 / PDF 저장</button>
+      <button class="btn accent" id="btnDxf2" hidden>⬇ 변환된 .DXF 다운로드</button>
+    </div>
+    <p class="hint">엑셀 파일은 <b>견적요약 · 자재산출내역 · 도면원본측정</b> 3개 시트로 저장됩니다.</p>
+  </div>
+</section>
+
+<footer class="app-footer">
+  <div class="foot-brand"><b>다온소프트</b> · DAONSOFT · 사업자등록번호 428-17-02859 · kiyoung762@gmail.com</div>
+  <div class="foot-links">
+    <a href="./privacy.html" target="_blank" rel="noopener">개인정보처리방침</a>
+    <span>·</span>
+    <a href="./THIRD_PARTY_LICENSES.md" target="_blank" rel="noopener">오픈소스 라이선스 (GPL-3.0)</a>
+    <span>·</span>
+    <button class="linklike" id="btnLicense2">GPL 고지</button>
+  </div>
+  <div class="foot-note">모든 CAD 도면은 100% 사용자 기기 브라우저 안에서만 처리되며 외부 서버로 전송되지 않습니다.</div>
+</footer>
+</main>
+
+<!-- ══════════════ 공용 도면 뷰어 (탭 1·2 로 이동) ══════════════ -->
+<div id="viewerCard" class="card viewer-card">
+  <div class="v-toolbar">
+    <div class="v-group">
+      <button class="v-btn" id="vZoomIn" title="확대">＋</button>
+      <button class="v-btn" id="vZoomOut" title="축소">－</button>
+      <button class="v-btn wide" id="vFit" title="전체 맞춤">⤢ 전체맞춤</button>
+    </div>
+    <div class="v-group">
+      <button class="v-btn toggle on" id="vGrid" data-opt="grid" title="그리드">⊞ 그리드</button>
+      <button class="v-btn toggle on" id="vDims" data-opt="dims" title="치수선">↔ 치수</button>
+      <button class="v-btn toggle on" id="vLabels" data-opt="labels" title="라벨">🏷 라벨</button>
+    </div>
+    <div class="v-group">
+      <button class="v-btn" id="vPick" title="두 점 실측 보정">📏 두 점 실측</button>
+      <button class="v-btn" id="vClearHl" title="강조 해제" hidden>✕ 강조해제</button>
+    </div>
+    <span class="v-spacer"></span>
+    <span class="v-badge" id="viewerBadge">도면 없음</span>
+  </div>
+  <div class="viewer-stage" id="viewerStage">
+    <canvas id="cad"></canvas>
+    <div class="pick-hint" id="pickHint" hidden></div>
+    <div class="viewer-empty" id="viewerEmpty">도면을 불러오면 여기에 표시됩니다</div>
+  </div>
+</div>
+
+<!-- ══════════════ 모달: 라이선스 고지 ══════════════ -->
+<div class="modal" id="modalLicense" hidden>
+  <div class="modal-card">
+    <div class="modal-head"><h3>⚖ 오픈소스 라이선스 고지</h3><button class="modal-x" data-close="modalLicense">✕</button></div>
+    <div class="modal-body">
+      <p>「에어산출 PRO」는 다음 오픈소스 소프트웨어를 사용합니다.</p>
+      <div class="lic-block">
+        <b>@mlightcad/libredwg-web</b> (v0.10.0) — DWG/DXF 브라우저 파서·변환기<br/>
+        저작자: MLight Lee · 저장소: <a href="https://github.com/mlightcad/libredwg-web" target="_blank" rel="noopener">github.com/mlightcad/libredwg-web</a><br/>
+        라이선스: <b>GNU General Public License v3.0 (GPL-3.0)</b> · 내부에 LibreDWG (GPL-3.0) 포함
+      </div>
+      <div class="lic-block">
+        <b>SheetJS Community Edition (xlsx)</b> (v0.18.5) — 엑셀(.xlsx) 생성<br/>
+        라이선스: Apache-2.0
+      </div>
+      <p>GPL-3.0에 따라 이 앱의 전체 소스 코드는 공개 저장소에 함께 배포됩니다:<br/>
+        <a href="https://github.com/kiyoung762-design/cad-ac-takeoff" target="_blank" rel="noopener">github.com/kiyoung762-design/cad-ac-takeoff</a></p>
+      <p>GPL-3.0 라이선스 전문은 저장소의 <code>LICENSE</code> 파일과 <a href="./THIRD_PARTY_LICENSES.md" target="_blank" rel="noopener">THIRD_PARTY_LICENSES.md</a>에서 확인할 수 있습니다.</p>
+      <p class="muted">이 프로그램은 어떠한 보증도 없이 "있는 그대로" 제공됩니다. 자재 수량·금액은 참고용이며 현장 실측과 제조사 매뉴얼 확인이 필요합니다.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════ 모달: 도움말 ══════════════ -->
+<div class="modal" id="modalHelp" hidden>
+  <div class="modal-card">
+    <div class="modal-head"><h3>❔ 에어산출 PRO 사용법</h3><button class="modal-x" data-close="modalHelp">✕</button></div>
+    <div class="modal-body">
+      <ol class="help-steps">
+        <li><b>도면·업로드</b> — .DWG를 올리면 브라우저 안에서 DXF로 자동 변환해 산출합니다. 변환된 .DXF도 내려받을 수 있습니다. .DXF는 바로 해석합니다.</li>
+        <li><b>레이어 매핑</b> — 레이어 이름(또는 <b>색상별 · 선종류별</b>)로 묶인 그룹을 냉매배관 / 드레인 / 전원 / 통신 / 덕트 / 제외 중 어디인지 지정합니다. 행을 누르면 도면에서 강조됩니다.</li>
+        <li><b>자재 산출</b> — 실내기 수직 입상 · 할증률 · 지지 간격을 바꾸면 물량이 즉시 다시 계산됩니다.</li>
+        <li><b>냉매·부자재</b> — 관경별 길이를 넣으면 추가 냉매 충전량(kg)을 계산합니다. 코어타공·방화실링·Y관 수량도 여기서 조정합니다.</li>
+        <li><b>내역·내보내기</b> — 현장 정보와 단가를 넣고 엑셀(.xlsx · 3시트) / CSV / A4 인쇄(PDF)로 저장합니다.</li>
+      </ol>
+      <p class="muted">※ 기본 단가는 <b>참고 단가</b>입니다. 실제 매입가·노무비를 입력해 주세요. 모든 계산은 이 브라우저 안에서만 이루어지며 도면은 외부로 전송되지 않습니다. 입력값은 이 기기의 브라우저 저장소(localStorage)에 자동 저장됩니다.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════ 인쇄 전용 (A4) ══════════════ -->
+<div id="printSheet" class="print-only"></div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="./vendor/xlsx.full.min.js"></script>
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>
