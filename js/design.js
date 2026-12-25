@@ -6,7 +6,7 @@
    · 실외기 용량 추천 · 접속률(%) 계산
    · 설계 DXF 엔티티 생성 · 오버레이/PNG 렌더링
    ===================================================================== */
-import { aciInfo } from './dxf.js?v=2';
+import { aciInfo } from './dxf.js?v=3';
 
 /* ─────────────── 상수 ─────────────── */
 export const INDOOR_TYPES = {
@@ -33,7 +33,7 @@ export const DIA_TABLE = [
   { max: 45.0, liq: 12.7, gas: 28.58 },
   { max: Infinity, liq: 15.88, gas: 28.58 }
 ];
-export const DESIGN_NOTICE = '일반 VRF 기준 1차 자동 설계 초안입니다. 최종 시공·발주 전 삼성 DVM Pro / LG LATS 등 제조사 공식 설계 프로그램으로 반드시 검산하세요.';
+export const DESIGN_NOTICE = '일반 VRF 공학 기준 1차 설계 참고용 — 최종 시공·발주 전 제조사 공식 설계 프로그램으로 반드시 검산하세요.';
 
 /* 4공종 평행 오프셋 (트렁크 수직방향 v 기준, mm) — 냉매는 트렁크 중심(0) */
 export const DISC_OFF = {
@@ -840,7 +840,7 @@ export function renderDesignPng({ prims, design, result, meta = {} }) {
   ctx.font = '700 19px -apple-system, "Malgun Gothic", system-ui, sans-serif'; ctx.fillStyle = '#94A3B8';
   ctx.fillText(`도면: ${meta.drawing || '-'}`, tbX + 20, tbY + 72);
   ctx.fillText(`작성일: ${meta.date || '-'} · 1차 자동 설계 초안 (참고용)`, tbX + 20, tbY + 102);
-  ctx.fillText('에어산출 PRO v2.0 · 다온소프트', tbX + 20, tbY + 130);
+  ctx.fillText('에어산출 PRO v3.0 · 다온소프트', tbX + 20, tbY + 130);
   ctx.restore();
 
   // 하단 밴드: 범례 · 요약 · 고지

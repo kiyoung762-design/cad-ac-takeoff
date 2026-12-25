@@ -2,8 +2,8 @@
    에어산출 PRO — 인터랙티브 도면 뷰어 (Canvas 2D)
    줌 · 팬 · 전체맞춤 · 그리드 · 치수선 · 라벨 · 레이어/그룹 하이라이트 · 두 점 실측
    ===================================================================== */
-import { bulgeArc, ltStyle } from './dxf.js?v=2';
-import { drawDesign } from './design.js?v=2';
+import { bulgeArc, ltStyle } from './dxf.js?v=3';
+import { drawDesign } from './design.js?v=3';
 
 const BG = '#0B1220';
 const GRID = 'rgba(56,189,248,0.07)';

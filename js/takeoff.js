@@ -2,7 +2,7 @@
    에어산출 PRO — 시스템에어컨 자재 산출 엔진
    레이어 / 색상 / 선종류 그룹핑 → 공종 분류 → 자재·노무·냉매 산출
    ===================================================================== */
-import { aciInfo, polySegmentLen, polyBends, lineLen, arcLen, ltStyle, ltKoName } from './dxf.js';
+import { aciInfo, polySegmentLen, polyBends, lineLen, arcLen, ltStyle, ltKoName } from './dxf.js?v=3';
 
 export const UNITS = { mm: { label: 'mm', m: 0.001 }, cm: { label: 'cm', m: 0.01 }, m: { label: 'm', m: 1 }, inch: { label: 'inch', m: 0.0254 } };
 
