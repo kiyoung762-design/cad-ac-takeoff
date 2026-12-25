@@ -180,20 +180,17 @@ function pipingInner(design, result, opt, info) {
     const ly = 760;
     s += `<line x1="22" y1="${ly - 14}" x2="1038" y2="${ly - 14}" stroke="${C.line}" stroke-width="1"/>`;
     const items = [
-      ['line', C.sky, '냉매 배관 (Φ액관/가스관)'],
-      ['dia', C.sky2, 'Y관 분기관 (Y1, Y2…)'],
-      ['box', C.sky2, '실내기 IDU (타입 · kW · HP)'],
-      ['box', C.amber, '실외기 ODU (추천 HP · 접속률)'],
-      ['txt', '', '라벨: Φ관경 · 실제 구간 길이(m)']
+      ['line', C.sky, '냉매 배관 (Φ액/가스)', 26],
+      ['dia', C.sky2, 'Y관 분기관', 212],
+      ['box', C.sky2, '실내기 IDU (타입·kW·HP)', 372],
+      ['box', C.amber, '실외기 ODU (HP·접속률)', 640],
+      ['txt', '', '라벨: Φ관경·구간길이(m)', 876]
     ];
-    let x = 26;
-    for (const [kind, col, label] of items) {
-      if (kind === 'line') { s += `<line x1="${x}" y1="${ly}" x2="${x + 30}" y2="${ly}" stroke="${col}" stroke-width="2.6"/>`; x += 38; }
-      else if (kind === 'dia') { s += `<path d="M ${x + 11} ${ly - 8} L ${x + 19} ${ly} L ${x + 11} ${ly + 8} L ${x + 3} ${ly} Z" fill="#0C4A6E" stroke="${col}" stroke-width="1.5"/>`; x += 27; }
-      else if (kind === 'box') { s += `<rect x="${x}" y="${ly - 7}" width="26" height="14" rx="3" fill="${C.panel}" stroke="${col}" stroke-width="1.5"/>`; x += 34; }
-      else { s += `<text x="${x}" y="${ly + 4}" font-size="11" font-weight="800" fill="${C.muted}">${escXml(label)}</text>`; x += 196; continue; }
-      s += `<text x="${x}" y="${ly + 4}" font-size="11" font-weight="800" fill="${C.ink2}">${escXml(label)}</text>`;
-      x += label.length * 10.2 + 18;
+    for (const [kind, col, label, x] of items) {
+      if (kind === 'line') { s += `<line x1="${x}" y1="${ly}" x2="${x + 30}" y2="${ly}" stroke="${col}" stroke-width="2.6"/>`; s += `<text x="${x + 38}" y="${ly + 4}" font-size="11" font-weight="800" fill="${C.ink2}">${escXml(label)}</text>`; }
+      else if (kind === 'dia') { s += `<path d="M ${x + 11} ${ly - 8} L ${x + 19} ${ly} L ${x + 11} ${ly + 8} L ${x + 3} ${ly} Z" fill="#0C4A6E" stroke="${col}" stroke-width="1.5"/><text x="${x + 27}" y="${ly + 4}" font-size="11" font-weight="800" fill="${C.ink2}">${escXml(label)}</text>`; }
+      else if (kind === 'box') { s += `<rect x="${x}" y="${ly - 7}" width="26" height="14" rx="3" fill="${C.panel}" stroke="${col}" stroke-width="1.5"/><text x="${x + 34}" y="${ly + 4}" font-size="11" font-weight="800" fill="${C.ink2}">${escXml(label)}</text>`; }
+      else { s += `<text x="${x}" y="${ly + 4}" font-size="10.5" font-weight="800" fill="${C.muted}">${escXml(label)}</text>`; }
     }
     s += `<text x="26" y="799" font-size="10" font-weight="700" fill="${C.muted}">⚠ ${escXml(DESIGN_NOTICE)}</text>`;
   }
@@ -345,13 +342,13 @@ function wiringInner(design, result, specs, opt) {
   /* ── 통신/제어선 (자홍 일점쇄선) ── */
   s += `<g stroke="${C.magenta}" stroke-width="2" fill="none" stroke-dasharray="10 4 2 4" stroke-linecap="round">`;
   if (n > 0) {
-    s += `<path d="M196 262 L258 262 L258 40 L720 40 L720 ${top}"/>`;            // ODU → IDU-1
+    s += `<path d="M196 262 L258 262 L258 60 L720 60 L720 ${top}"/>`;            // ODU → IDU-1
     for (let i = 0; i < n - 1; i++) s += `<path d="M720 ${(top + i * rowH + cardH).toFixed(1)} L720 ${(top + (i + 1) * rowH).toFixed(1)}"/>`;
     if (specs.central) s += `<path d="M196 487 L232 487 L232 682 L720 682 L720 ${(top + (n - 1) * rowH + cardH).toFixed(1)}"/>`;
     for (let i = 0; i < n; i++) s += `<path d="M${cardX + cardW} ${cY(i).toFixed(1)} L1012 ${cY(i).toFixed(1)}" stroke-width="1.4" stroke-dasharray="6 3"/>`;
   }
   s += `</g>`;
-  s += `<text x="548" y="58" font-size="11" font-weight="900" fill="#F5D0FE">통신/제어선 데이지체인 (ODU → IDU-1 → … → IDU-${n || 'n'}) · ${specs.commWire}</text>`;
+  s += `<text x="548" y="53" font-size="11" font-weight="900" fill="#F5D0FE">통신/제어선 데이지체인 (ODU → IDU-1 → … → IDU-${n || 'n'}) · ${specs.commWire}</text>`;
   if (n > 0 && specs.central) s += `<text x="476" y="674" text-anchor="middle" font-size="10.5" font-weight="800" fill="#F5D0FE">중앙제어기 통신선 (${specs.commWire})</text>`;
   s += `<text x="1031" y="140" text-anchor="middle" font-size="9.5" font-weight="800" fill="${C.muted}">유선 리모컨</text>`;
 
